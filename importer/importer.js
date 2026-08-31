@@ -132,6 +132,28 @@ async function importZip(file) {
     // selbst ist synchron und kann nicht nachladen.
     const assets = await loadAssets(fileMap, html, htmlEntry.name, report);
     report.assetBytes += assets.bytes;
+
+    // Eine Seite mit mehreren Abschnitten kann in Kapitel zerfallen.
+    // Nur anbieten, wenn das Paket selbst nur eine Seite mitbringt –
+    // sonst mischt man zwei Gliederungsebenen.
+    let sections = null;
+    if (chapters.length === 1) {
+      sections = htmlToChapters(html, report, assets);
+      if (sections && !confirm(t('importer.split_confirm', { count: sections.length }))) {
+        sections = null;
+        resetReport(report);
+      }
+    }
+
+    if (sections) {
+      sections.forEach((sec, i) => {
+        const chapter = createChapter(sec.title, i);
+        chapter.blocks = sec.blocks;
+        addChapter(course, chapter);
+      });
+      continue;
+    }
+
     const blocks = htmlToBlocks(html, report, assets);
     const chapter = createChapter(chapterTitle, 0);
     chapter.blocks = blocks;
@@ -359,6 +381,96 @@ function extractHtmlTitle(htmlString) {
  * @returns {object[]}
  */
 function htmlToBlocks(htmlString, report = newReport(), assets = emptyAssets()) {
+  const prepared = prepareDocument(htmlString, report, assets);
+  if (!prepared) return [];
+  const blocks = collectChildBlocks(prepared.root, prepared.ctx);
+  // Erst am Ende zählen: während des Walks würden verschachtelte Mappings
+  // (z. B. .dis-card mit eigenem Körper) ihre Blöcke doppelt melden.
+  blocks.forEach(b => countBlock(report, b.type));
+  return blocks;
+}
+
+/**
+ * Zerlegt eine HTML-Seite an ihren Abschnitten in mehrere Kapitel.
+ *
+ * Viele KI-erzeugte Kurse sind EINE Seite mit <section>-Blöcken, während das
+ * Manifest nur ein einziges SCO meldet. Ohne Zerlegung landet alles in einem
+ * Riesenkapitel – und damit ohne Ablaufübersicht und ohne Fortschritt, weil
+ * beides erst ab zwei Kapiteln entsteht.
+ *
+ * @param {string} htmlString
+ * @param {object} report
+ * @param {object} assets
+ * @returns {Array<{title: string, blocks: object[]}>|null} null wenn nur ein Abschnitt
+ */
+function htmlToChapters(htmlString, report = newReport(), assets = emptyAssets()) {
+  const prepared = prepareDocument(htmlString, report, assets);
+  if (!prepared) return null;
+  const { root, ctx } = prepared;
+
+  const sections = findSections(root);
+  if (!sections) return null;
+
+  const chapters = [];
+
+  // Alles vor dem ersten Abschnitt gehört zur Einleitung und wandert
+  // vor den Inhalt des ersten Kapitels.
+  const first = sections[0];
+  const intro = [];
+  for (const child of root.children) {
+    if (child === first || child.contains(first)) break;
+    intro.push(...collectBlocks(child, ctx));
+  }
+  const wrapper = first.parentElement;
+  if (wrapper && wrapper !== root) {
+    for (const child of wrapper.children) {
+      if (child === first) break;
+      intro.push(...collectBlocks(child, ctx));
+    }
+  }
+
+  sections.forEach((section, i) => {
+    const heading = section.querySelector("h1, h2, h3");
+    const title = heading?.textContent.trim() || `Kapitel ${i + 1}`;
+    // Die Überschrift wird zum Kapiteltitel – nicht zusätzlich als Block
+    const clone = section.cloneNode(true);
+    clone.querySelector("h1, h2, h3")?.remove();
+    const blocks = collectChildBlocks(clone, ctx);
+    chapters.push({ title, blocks: i === 0 ? intro.concat(blocks) : blocks });
+  });
+
+  chapters.forEach(ch => ch.blocks.forEach(b => countBlock(report, b.type)));
+  return chapters.length >= 2 ? chapters : null;
+}
+
+/**
+ * Sucht die Abschnitte, die sich als eigene Kapitel eignen: die größte
+ * Gruppe von <section>-Geschwistern, die jeweils eine Überschrift haben.
+ *
+ * @param {Element} root
+ * @returns {Element[]|null}
+ */
+function findSections(root) {
+  const candidates = [...root.querySelectorAll("section")]
+    .filter(s => s.querySelector("h1, h2, h3") && stripTags(s.innerHTML));
+  if (candidates.length < 2) return null;
+
+  const byParent = new Map();
+  for (const s of candidates) {
+    const key = s.parentElement;
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(s);
+  }
+
+  let best = null;
+  for (const list of byParent.values()) {
+    if (!best || list.length > best.length) best = list;
+  }
+  return best && best.length >= 2 ? best : null;
+}
+
+/** Gemeinsame Vorarbeit von htmlToBlocks und htmlToChapters. */
+function prepareDocument(htmlString, report, assets) {
   const doc = new DOMParser().parseFromString(htmlString, "text/html");
 
   // Wurzel in Prioritätsreihenfolge suchen.
@@ -370,7 +482,7 @@ function htmlToBlocks(htmlString, report = newReport(), assets = emptyAssets()) 
     || doc.querySelector(".content")
     || doc.querySelector("#content")
     || doc.body;
-  if (!root) return [];
+  if (!root) return null;
 
   const ctx = {
     // Externe Stylesheets kommen vor dem Dokument-CSS, damit <style>
@@ -380,12 +492,7 @@ function htmlToBlocks(htmlString, report = newReport(), assets = emptyAssets()) 
     assets,
     report,
   };
-
-  const blocks = collectChildBlocks(root, ctx);
-  // Erst am Ende zählen: während des Walks würden verschachtelte Mappings
-  // (z. B. .dis-card mit eigenem Körper) ihre Blöcke doppelt melden.
-  blocks.forEach(b => countBlock(report, b.type));
-  return blocks;
+  return { root, ctx };
 }
 
 /**
@@ -1283,6 +1390,11 @@ function newReport() {
     lostMedia: {},      // Audio/Video – kein passender Blocktyp
     assetBytes: 0,      // Umfang der eingebetteten Bilder
   };
+}
+
+/** Blocktyp-Zaehler leeren – nach einer verworfenen Probezerlegung. */
+function resetReport(report) {
+  if (report) report.byType = {};
 }
 
 /** Bild referenziert, aber nicht auffindbar oder kein bekanntes Format. */

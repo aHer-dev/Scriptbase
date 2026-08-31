@@ -129,6 +129,7 @@ export default {
 
   // importer
   'importer.replace_confirm': 'Asenda praegune kursus failiga "{{filename}}"?\n\nSalvestamata muudatused lähevad kaotsi.',
+  'importer.split_confirm':   'Leht sisaldab {{count}} osa.\n\nImpordi need eraldi peatükkidena?\nNii saad sisukorra koos edenemisega.\n\nTühista = kõik ühte peatükki.',
   'importer.jszip_error':     'JSZipi laadimine ebaõnnestus. Kontrolli internetiühendust.',
   'importer.zip_error':       '"{{filename}}" ei saanud avada ZIP-failina.',
   'importer.no_html':         'Failist "{{filename}}" ei leitud HTML-sisu.',

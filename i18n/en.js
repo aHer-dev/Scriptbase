@@ -128,6 +128,7 @@ export default {
 
   // importer
   'importer.replace_confirm': 'Replace current course with "{{filename}}"?\n\nUnsaved changes will be lost.',
+  'importer.split_confirm':   'This page contains {{count}} sections.\n\nImport them as separate chapters?\nThat gives you a contents panel with progress.\n\nCancel = everything in one chapter.',
   'importer.jszip_error':     'JSZip could not be loaded. Please check your internet connection.',
   'importer.zip_error':       '"{{filename}}" could not be opened as a ZIP file.',
   'importer.no_html':         'No HTML content found in "{{filename}}".',

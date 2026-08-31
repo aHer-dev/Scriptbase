@@ -128,6 +128,7 @@ export default {
 
   // importer
   'importer.replace_confirm': 'Aktuellen Kurs ersetzen mit "{{filename}}"?\n\nNicht gespeicherte Änderungen gehen verloren.',
+  'importer.split_confirm':   'Die Seite enthält {{count}} Abschnitte.\n\nAls einzelne Kapitel importieren?\nDas ergibt eine Ablaufübersicht mit Fortschritt.\n\nAbbrechen = alles in ein Kapitel.',
   'importer.jszip_error':     'JSZip konnte nicht geladen werden. Bitte Internetverbindung prüfen.',
   'importer.zip_error':       '"{{filename}}" konnte nicht als ZIP geöffnet werden.',
   'importer.no_html':         'Keine HTML-Inhalte in "{{filename}}" gefunden.',
