@@ -4,7 +4,7 @@
  * Alle Konfigurations-Werte an einem Ort.
  *
  * Moodle-Update? → Nur diese Datei + scorm/moodle-compat.js anfassen.
- * Neue Standard-Farbe? → Hier eintragen.
+ * Farben und Schriften? → design/themes.js, nicht hier.
  *
  * Abhängigkeiten: KEINE – diese Datei darf nichts importieren
  */
@@ -19,11 +19,17 @@ export const APP = {
 
 export const SCORM = {
   version: '1.2',                  // '1.2' oder '2004'
-  completionTrigger: 'on_page_load', // 'on_page_load' | 'on_quiz_pass' | 'on_time'
-  minimumTime: null,               // null oder Sekunden
-  passingScore: null,              // null oder 0-100
-  bookmarking: true,               // Lerner landet wo er aufgehört hat
-  scoreTracking: false,            // Score an Moodle zurückmelden
+
+  // Wann gilt ein Kapitel als abgeschlossen?
+  //   'on_page_load'  sobald die Seite geöffnet wird
+  //   'on_quiz_pass'  sobald passingScore erreicht ist
+  //   'on_time'       sobald minimumTime verstrichen ist
+  completionTrigger: 'on_page_load',
+
+  minimumTime: null,               // null oder Sekunden (nur bei 'on_time')
+  passingScore: null,              // null oder 0-100; gesetzt → bestanden/nicht bestanden
+  bookmarking: true,               // Lerner an der zuletzt besuchten Seite fortsetzen
+  scoreTracking: true,             // Punktestand an das LMS melden
 };
 
 export const MOODLE = {
@@ -31,16 +37,9 @@ export const MOODLE = {
   scormPlugin: 'mod_scorm',        // Moodle SCORM Plugin-Name
 };
 
+// Farben, Schriften und Box-Töne stehen NICHT hier, sondern pro Theme
+// in design/themes.js (die --cf-* Variablen). Hier nur, welches Theme
+// ein neuer Kurs bekommt.
 export const DESIGN = {
   defaultTheme: 'akademie',        // muss in design/themes.js existieren
-  primaryColor: '#1e5b8a',
-  boxColors: {
-    merke:  '#4f8ef7',
-    klinik: '#f56565',
-    tipp:   '#3ecf8e',
-    quiz:   '#7c5af5',
-  },
-  fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-  fontSize: '15px',
-  lineHeight: '1.7',
 };

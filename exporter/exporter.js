@@ -12,7 +12,7 @@
 import * as State from "../core/state.js";
 import { buildManifest } from "./manifest.js";
 import { buildZip } from "./zip-builder.js";
-import { SCORM_RUNTIME_JS } from "./scorm-runtime.js";
+import { buildScormRuntime } from "./scorm-runtime.js";
 import { QUIZ_RUNTIME_JS } from "./quiz-runtime.js";
 import { blockToHTML } from "./block-to-html.js";
 import { PROGRESS_RUNTIME_JS } from "./progress-runtime.js";
@@ -86,7 +86,8 @@ async function runExport() {
 
   // Shared-Assets
   files["shared/style.css"]   = generateCSS(course);
-  files["shared/scorm.js"]    = SCORM_RUNTIME_JS;
+  // course.scorm darf einzelne Werte aus config.js überschreiben
+  files["shared/scorm.js"]    = buildScormRuntime(course.scorm);
   files["shared/quiz.js"]     = QUIZ_RUNTIME_JS;
   files["shared/progress.js"] = PROGRESS_RUNTIME_JS;
 
