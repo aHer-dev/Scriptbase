@@ -504,7 +504,8 @@ html, body {
 .atm-klinik,
 .atm-tipp,
 .atm-quiz,
-.atm-aufgabe {
+.atm-aufgabe,
+.atm-checkliste {
   border-left: 3px solid;
   border-radius: 10px;
   padding: 14px 16px;
@@ -522,18 +523,21 @@ html, body {
 .atm-tipp    { background: var(--ed-tipp-bg);    border-color: var(--ed-tipp);    }
 .atm-quiz    { background: var(--ed-quiz-bg);    border-color: var(--ed-quiz);    }
 .atm-aufgabe { background: var(--ed-aufgabe-bg); border-color: var(--ed-aufgabe); }
+.atm-checkliste { background: var(--ed-accent-soft); border-color: var(--ed-accent); }
 
 .atm-merke:hover   { box-shadow: 0 0 18px rgba(59,130,246,.18);  }
 .atm-klinik:hover  { box-shadow: 0 0 18px rgba(239,68,68,.18);   }
 .atm-tipp:hover    { box-shadow: 0 0 18px rgba(245,158,11,.18);  }
 .atm-quiz:hover    { box-shadow: 0 0 18px rgba(139,92,246,.18);  }
 .atm-aufgabe:hover { box-shadow: 0 0 18px rgba(16,185,129,.18);  }
+.atm-checkliste:hover { box-shadow: 0 0 18px var(--ed-accent-glow); }
 
 .atm-merke   > strong:first-child,
 .atm-klinik  > strong:first-child,
 .atm-tipp    > strong:first-child,
 .atm-quiz    > strong:first-child,
-.atm-aufgabe > strong:first-child {
+.atm-aufgabe > strong:first-child,
+.atm-checkliste > strong:first-child {
   display: block;
   font-size: 10px;
   font-weight: 800;
@@ -547,6 +551,7 @@ html, body {
 .atm-tipp    > strong:first-child { color: var(--ed-tipp);    }
 .atm-quiz    > strong:first-child { color: var(--ed-quiz);    }
 .atm-aufgabe > strong:first-child { color: var(--ed-aufgabe); }
+.atm-checkliste > strong:first-child { color: var(--ed-accent); }
 
 /* Klinik Titelfeld */
 .atm-klinik .lernbox-title-input {
@@ -751,6 +756,75 @@ html, body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 5px;
+}
+
+/* ── Panel-Sektion „Kursseite" ───────────────────────────────── */
+.page-fields { display: flex; flex-direction: column; gap: 8px; }
+
+.page-field { display: block; }
+
+.page-field-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ed-text-muted);
+  margin-bottom: 3px;
+}
+
+.page-field-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--ed-glass);
+  border: 1px solid var(--ed-glass-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: var(--ed-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+  resize: vertical;
+  transition: border-color 0.15s;
+}
+
+.page-field-input:focus { border-color: var(--ed-accent-border); }
+.page-field-input::placeholder { color: var(--ed-text-muted); opacity: 0.7; }
+
+.page-toggles-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ed-text-muted);
+  margin: 12px 0 5px;
+}
+
+.page-toggles { display: flex; flex-direction: column; gap: 3px; }
+
+.page-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ed-text);
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.page-toggle input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--ed-accent);
+  cursor: pointer;
+}
+
+.page-hint {
+  margin: 9px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ed-text-muted);
 }
 
 /* ── Paper-Stil Toggle ───────────────────────────────────────── */
@@ -1350,6 +1424,68 @@ input[type="range"].layout-range::-moz-range-thumb {
   min-width: 80px;
   padding: 1px 4px;
 }
+
+/* ── Checkliste ──────────────────────────────────────────────── */
+.checkliste-title {
+  font-weight: 600;
+  outline: none;
+  min-height: 1.4em;
+  margin-bottom: 8px;
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.15s;
+}
+.checkliste-title:focus { border-bottom-color: var(--ed-accent-border); }
+.checkliste-items { display: flex; flex-direction: column; gap: 4px; }
+.checkliste-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+/* Im Editor wird geschrieben, nicht abgehakt – das Kästchen ist nur Vorschau */
+.checkliste-box {
+  flex-shrink: 0;
+  width: 18px;
+  margin-top: 2px;
+  color: var(--ed-accent);
+  user-select: none;
+  cursor: default;
+}
+.checkliste-text {
+  flex: 1;
+  outline: none;
+  padding: 2px 4px;
+  min-height: 1.4em;
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.15s;
+}
+.checkliste-text:focus { border-bottom-color: var(--ed-accent-border); }
+.checkliste-del {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: var(--ed-text-muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.checkliste-row:hover .checkliste-del { opacity: 1; }
+.checkliste-del:hover { color: #ef4444; }
+.checkliste-add {
+  margin-top: 8px;
+  background: none;
+  border: 1px dashed var(--ed-glass-border);
+  border-radius: 6px;
+  color: var(--ed-text-muted);
+  font-size: 12px;
+  font-family: inherit;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.checkliste-add:hover { border-color: var(--ed-accent); color: var(--ed-accent); }
 
 /* ── Zuordnung ───────────────────────────────────────────────── */
 .zuordnung-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }

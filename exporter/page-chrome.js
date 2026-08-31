@@ -22,6 +22,22 @@ const QUESTION_TYPES = new Set([
 // Textfelder, die für die Wortzählung herangezogen werden
 const TEXT_FIELDS = ["content", "question", "statement", "text", "title", "caption", "solution"];
 
+// ── Sichtbarkeit ─────────────────────────────────────────────────────
+
+/**
+ * Ist ein Seitenelement eingeschaltet?
+ *
+ * Ältere Kurse kennen course.pageChrome nicht – für die gilt weiterhin
+ * "alles an", sonst würde ein Re-Export plötzlich nackte Seiten liefern.
+ *
+ * @param {object} course
+ * @param {"hero"|"progress"|"toc"|"score"} key
+ * @returns {boolean}
+ */
+export function chromeEnabled(course, key) {
+  return course?.pageChrome?.[key] !== false;
+}
+
 // ── Kennzahlen ───────────────────────────────────────────────────────
 
 /**

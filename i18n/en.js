@@ -22,6 +22,7 @@ export default {
   'block.luecke':       'Fill in blank',
   'block.zuordnung':    'Matching',
   'block.hotspot':      'Image Click',
+  'block.checkliste':   'Checklist',
 
   // sidebar
   'sidebar.title':          'Chapters',
@@ -67,6 +68,8 @@ export default {
   'blocks.ph.right':          'Right…',
   'blocks.ph.hotspot_q':      'Question: Click on the correct spot…',
   'blocks.ph.hotspot_label':  'Label (optional)',
+  'blocks.ph.checkliste_title':'Checklist title — optional',
+  'blocks.ph.checkliste_item': 'Item to tick off…',
   'blocks.ph.image_hint':     'Drag image here or:',
   'blocks.ph.muscle_name':    'Muscle name (e.g. M. gluteus maximus)…',
   'blocks.ph.muskel_field':   'Enter {{label}}…',
@@ -94,6 +97,10 @@ export default {
   'blocks.quiz.gap_label':      'Gap {{n}}:',
   'blocks.quiz.matching':       '⇔ Matching',
   'blocks.quiz.hotspot':        '🎯 Image Click',
+  'blocks.checkliste.label':       '☑ Checklist',
+  'blocks.checkliste.add':         '+ Item',
+  'blocks.checkliste.box_title':   'Ticking happens in the finished course',
+  'blocks.checkliste.remove_title':'Remove item',
 
   // blocks – table
   'blocks.table.add_row': '+ Row',
@@ -202,4 +209,19 @@ export default {
   'app.clear_text':           'Do you really want to delete the current course?\nAll unsaved changes will be lost.',
   'app.clear_confirm':        'Yes, delete',
   'app.clear_cancel':         'Cancel',
+
+  // Panel section "Course page" (right column)
+  'panel.page.title':          'Course page',
+  'panel.page.label':          'Eyebrow',
+  'panel.page.label_ph':       'e.g. ENT — Unit 4.1',
+  'panel.page.description':    'Short description',
+  'panel.page.description_ph': 'One or two sentences for the cover…',
+  'panel.page.author':         'Author',
+  'panel.page.author_ph':      'Name',
+  'panel.page.elements':       'Page elements',
+  'panel.page.hero':           'Cover',
+  'panel.page.progress':       'Progress bar',
+  'panel.page.toc':            'Course outline',
+  'panel.page.score':          'Score',
+  'panel.page.hint':           'Bar and outline appear from two chapters on. Applies to the SCORM export.',
 };

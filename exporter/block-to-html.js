@@ -32,6 +32,7 @@ export function blockToHTML(block) {
     case "luecke":     return renderLuecke(block);
     case "zuordnung":  return renderZuordnung(block);
     case "hotspot":    return renderHotspot(block);
+    case "checkliste": return renderCheckliste(block);
     default:           return `<!-- unknown block: ${escapeHTML(block.type)} -->`;
   }
 }
@@ -214,6 +215,36 @@ function renderHotspot(block) {
     ${dots}
   </div>
   <p class="sb-fb" hidden></p>
+</div>`;
+}
+
+/**
+ * Checkliste – der Lernende hakt selbst ab.
+ * Kein Quiz: es gibt keine richtige Antwort, also auch keine Punkte
+ * und keinen cmi.interactions-Eintrag. Der Haken merkt sich nur, wo
+ * jemand steht. Das Abhaken übernimmt shared/quiz.js.
+ */
+function renderCheckliste(block) {
+  const items = (block.items || []).filter(i => stripHTML(i));
+  if (items.length === 0) return "";
+
+  const rows = items.map((item, i) => `
+    <li class="sb-check-row">
+      <label class="sb-check-label">
+        <input type="checkbox" class="sb-check-box" data-i="${i}">
+        <span class="sb-check-text">${item}</span>
+      </label>
+    </li>`).join("");
+
+  const title = block.title?.trim()
+    ? `<p class="sb-check-title">${block.title}</p>`
+    : "";
+
+  return `<div class="sb-check" data-id="${attr(block.id)}" data-total="${items.length}">
+  ${title}
+  <ul class="sb-check-list">${rows}
+  </ul>
+  <p class="sb-check-count" aria-live="polite"></p>
 </div>`;
 }
 

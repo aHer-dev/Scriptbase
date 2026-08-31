@@ -67,6 +67,7 @@ function renderBlockInner(block, onUpdate) {
     case BLOCK_TYPES.LUECKE:     return renderLuecke(block, onUpdate);
     case BLOCK_TYPES.ZUORDNUNG:  return renderZuordnung(block, onUpdate);
     case BLOCK_TYPES.HOTSPOT:    return renderHotspot(block, onUpdate);
+    case BLOCK_TYPES.CHECKLISTE: return renderCheckliste(block, onUpdate);
     default: {
       const el = document.createElement("div");
       el.textContent = t('blocks.unknown', { type: block.type });
@@ -555,6 +556,96 @@ function renderZuordnung(block, onUpdate) {
     grid.appendChild(row);
   });
   el.appendChild(grid);
+  return el;
+}
+
+/**
+ * Checkliste – Punkte, die der Lernende im Export selbst abhakt.
+ *
+ * Im Editor sind die Kästchen bewusst nicht klickbar: hier wird der Text
+ * geschrieben, abgehakt wird erst im Kurs. Zeilen lassen sich anlegen und
+ * entfernen – ohne das bliebe die Liste bei einem Punkt stehen.
+ */
+function renderCheckliste(block, onUpdate) {
+  const el = document.createElement("div");
+  el.className = "atm-checkliste";
+
+  const lbl = document.createElement("strong");
+  lbl.textContent = t('blocks.checkliste.label');
+  el.appendChild(lbl);
+
+  const title = document.createElement("div");
+  title.className       = "checkliste-title";
+  title.innerHTML       = block.title || "";
+  title.contentEditable = "true";
+  withPlaceholder(title, t('blocks.ph.checkliste_title'));
+  onBlurSave(title, () => onUpdate?.({ title: title.innerHTML }));
+  el.appendChild(title);
+
+  const list = document.createElement("div");
+  list.className = "checkliste-items";
+
+  const save = () => onUpdate?.({
+    items: [...list.querySelectorAll(".checkliste-text")].map(i => i.innerHTML),
+  });
+
+  const items = block.items?.length ? block.items : [""];
+  items.forEach((item, i) => list.appendChild(makeRow(item, i)));
+
+  function makeRow(item, index) {
+    const row = document.createElement("div");
+    row.className = "checkliste-row";
+
+    const box = document.createElement("span");
+    box.className   = "checkliste-box";
+    box.textContent = "☐";
+    box.title       = t('blocks.checkliste.box_title');
+
+    const text = document.createElement("span");
+    text.className       = "checkliste-text";
+    text.innerHTML       = item || "";
+    text.contentEditable = "true";
+    withPlaceholder(text, t('blocks.ph.checkliste_item'));
+    onBlurSave(text, save);
+
+    // Enter am Zeilenende legt den nächsten Punkt an – wie in jeder Liste
+    text.addEventListener("keydown", e => {
+      if (e.key !== "Enter" || e.shiftKey) return;
+      e.preventDefault();
+      text.blur();
+      const current = [...list.querySelectorAll(".checkliste-text")].map(i => i.innerHTML);
+      const at = [...list.querySelectorAll(".checkliste-row")].indexOf(row) + 1;
+      current.splice(at, 0, "");
+      onUpdate?.({ items: current });
+    });
+
+    const del = document.createElement("button");
+    del.className   = "checkliste-del";
+    del.textContent = "×";
+    del.title       = t('blocks.checkliste.remove_title');
+    del.addEventListener("click", () => {
+      const rest = [...list.querySelectorAll(".checkliste-text")].map(i => i.innerHTML);
+      rest.splice([...list.querySelectorAll(".checkliste-row")].indexOf(row), 1);
+      onUpdate?.({ items: rest.length ? rest : [""] });
+    });
+
+    row.appendChild(box);
+    row.appendChild(text);
+    row.appendChild(del);
+    return row;
+  }
+
+  el.appendChild(list);
+
+  const add = document.createElement("button");
+  add.className   = "checkliste-add";
+  add.textContent = t('blocks.checkliste.add');
+  add.addEventListener("click", () => {
+    const current = [...list.querySelectorAll(".checkliste-text")].map(i => i.innerHTML);
+    onUpdate?.({ items: [...current, ""] });
+  });
+  el.appendChild(add);
+
   return el;
 }
 

@@ -22,6 +22,7 @@ export default {
   'block.luecke':       'Lückentext',
   'block.zuordnung':    'Zuordnung',
   'block.hotspot':      'Bildklick',
+  'block.checkliste':   'Checkliste',
 
   // sidebar
   'sidebar.title':          'Kapitel',
@@ -67,6 +68,8 @@ export default {
   'blocks.ph.right':          'Rechts…',
   'blocks.ph.hotspot_q':      'Frage: Klicke auf die richtige Stelle…',
   'blocks.ph.hotspot_label':  'Bezeichnung (optional)',
+  'blocks.ph.checkliste_title':'Titel der Checkliste — optional',
+  'blocks.ph.checkliste_item': 'Punkt zum Abhaken…',
   'blocks.ph.image_hint':     'Bild hierhin ziehen oder:',
   'blocks.ph.muscle_name':    'Muskelname (z.B. M. gluteus maximus)…',
   'blocks.ph.muskel_field':   '{{label}} eingeben…',
@@ -94,6 +97,10 @@ export default {
   'blocks.quiz.gap_label':      'Lücke {{n}}:',
   'blocks.quiz.matching':       '⇔ Zuordnung',
   'blocks.quiz.hotspot':        '🎯 Bildklick',
+  'blocks.checkliste.label':       '☑ Checkliste',
+  'blocks.checkliste.add':         '+ Punkt',
+  'blocks.checkliste.box_title':   'Abgehakt wird erst im fertigen Kurs',
+  'blocks.checkliste.remove_title':'Punkt entfernen',
 
   // blocks – table
   'blocks.table.add_row': '+ Zeile',
@@ -202,4 +209,19 @@ export default {
   'app.clear_text':           'Möchten Sie den aktuellen Kurs wirklich löschen?\nAlle nicht gespeicherten Änderungen gehen verloren.',
   'app.clear_confirm':        'Ja, löschen',
   'app.clear_cancel':         'Abbrechen',
+
+  // Panel-Sektion „Kursseite" (rechte Spalte)
+  'panel.page.title':          'Kursseite',
+  'panel.page.label':          'Kopfzeile',
+  'panel.page.label_ph':       'z. B. HNO — Block 4.1',
+  'panel.page.description':    'Kurzbeschreibung',
+  'panel.page.description_ph': 'Ein bis zwei Sätze fürs Deckblatt…',
+  'panel.page.author':         'Autor/in',
+  'panel.page.author_ph':      'Name',
+  'panel.page.elements':       'Seitenelemente',
+  'panel.page.hero':           'Deckblatt',
+  'panel.page.progress':       'Fortschrittsbalken',
+  'panel.page.toc':            'Ablaufübersicht',
+  'panel.page.score':          'Punktestand',
+  'panel.page.hint':           'Balken und Ablaufübersicht erscheinen ab zwei Kapiteln. Gilt für den SCORM-Export.',
 };

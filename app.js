@@ -16,6 +16,7 @@ import { createCourse } from "./core/course.js";
 import { initSidebar }      from "./sidebar/sidebar.js";
 import { initEditor }       from "./editor/editor.js";
 import { initDesignPanel, getAllThemes } from "./design/themes.js";
+import { initPageSettings } from "./editor/page-settings.js";
 import { initImportButton } from "./importer/importer.js";
 import { initPromptButton } from "./importer/prompt-dialog.js";
 import { initExportButton }    from "./exporter/exporter.js";
@@ -451,6 +452,7 @@ function initApp() {
   initSidebar(document.getElementById("sidebar"));
   initEditor(document.getElementById("editor"));
   initDesignPanel(document.getElementById("panel"));
+  initPageSettings(document.getElementById("panel"));
   initStatusbar();
 
   initUndoRedo();

@@ -31,6 +31,12 @@ export function createCourse(title = "Neuer Kurs") {
       overrides: {},         // CSS-Variablen-Überschreibungen, z.B. { "--cf-merke": "#abc" }
     },
     scorm: {},               // Override-Werte für config.js SCORM
+    pageChrome: {            // Seitenelemente im SCORM-Export (Panel rechts)
+      hero:     true,        // Deckblatt mit Titel und Kennzahlen
+      progress: true,        // Fortschrittsbalken (ab 2 Kapiteln)
+      toc:      true,        // Ablaufübersicht mit Häkchen (ab 2 Kapiteln)
+      score:    true,        // mitlaufender Punktestand
+    },
   };
 }
 

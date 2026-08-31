@@ -40,6 +40,7 @@ export const BLOCK_TYPES = {
   LUECKE:       "luecke",       // Lückentext (___ als Platzhalter)
   ZUORDNUNG:    "zuordnung",    // Matching: links ↔ rechts
   HOTSPOT:      "hotspot",      // Bildklick: Struktur auf Bild anklicken
+  CHECKLISTE:   "checkliste",   // Punkte, die der Lernende selbst abhakt
 };
 
 // ── Standard-Daten pro Block-Typ ───────────────────────────────────
@@ -66,6 +67,7 @@ const DEFAULTS = {
   [BLOCK_TYPES.LUECKE]:       { text: "___", blanks: [""] },
   [BLOCK_TYPES.ZUORDNUNG]:    { pairs: [{ left: "", right: "" }, { left: "", right: "" }] },
   [BLOCK_TYPES.HOTSPOT]:      { question: "", src: "", hotspots: [], correct: "" },
+  [BLOCK_TYPES.CHECKLISTE]:   { title: "", items: [""] },
 };
 
 // ── UI-Metadaten (für die Block-Palette rechts) ────────────────────
@@ -95,6 +97,7 @@ export const ALL_BLOCK_TYPES = [
   { type: BLOCK_TYPES.LUECKE,       label: "Lückentext",      icon: "underline",        group: "interaktion" },
   { type: BLOCK_TYPES.ZUORDNUNG,    label: "Zuordnung",       icon: "arrow-left-right", group: "interaktion" },
   { type: BLOCK_TYPES.HOTSPOT,      label: "Bildklick",       icon: "crosshair",        group: "interaktion" },
+  { type: BLOCK_TYPES.CHECKLISTE,   label: "Checkliste",      icon: "list-todo",        group: "interaktion" },
 ];
 
 // ── Factory ────────────────────────────────────────────────────────

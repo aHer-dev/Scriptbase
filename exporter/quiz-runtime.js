@@ -2,7 +2,8 @@
  * exporter/quiz-runtime.js – Quiz-Interaktions-Script (als String)
  * =================================================================
  * Wird als shared/quiz.js in die SCORM-ZIP geschrieben.
- * Übernimmt alle Quiz-Typen (MC, Multi, T/F, Lücke, Zuordnung, Hotspot).
+ * Übernimmt alle Quiz-Typen (MC, Multi, T/F, Lücke, Zuordnung, Hotspot)
+ * sowie die Checkliste zum Abhaken.
  * Nutzt window.SB.track() aus dem SCORM-Runtime für cmi.interactions.
  */
 
@@ -147,6 +148,59 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
       track(quiz.dataset.id, "matching", responses.join("|"), allCorrect);
     });
   });
+
+  // ── Checkliste zum Abhaken ────────────────────────────────────────
+  // Kein Quiz: keine richtige Antwort, keine Punkte, kein cmi.interactions.
+  // Die Haken überleben einen Seitenwechsel, damit niemand von vorn anfängt.
+  (function () {
+    var lists = document.querySelectorAll(".sb-check[data-id]");
+    if (!lists.length) return;
+
+    // Kurs-Kennung: SCORM-Export liefert sie über #cf-meta, der Web-Export
+    // über SB_COURSE. Ohne beides bleibt der Haken seitenlokal.
+    var meta  = document.getElementById("cf-meta");
+    var scope = (meta && meta.getAttribute("data-course"))
+      || (typeof SB_COURSE !== "undefined" && SB_COURSE)
+      || "local";
+
+    for (var li = 0; li < lists.length; li++) wire(lists[li]);
+
+    function wire(list) {
+      var key   = "sb-check-" + scope + "-" + list.getAttribute("data-id");
+      var boxes = list.querySelectorAll(".sb-check-box");
+      var count = list.querySelector(".sb-check-count");
+      var total = boxes.length;
+
+      var saved = [];
+      try { saved = JSON.parse(localStorage.getItem(key)) || []; }
+      catch (e) { saved = []; }
+
+      function store() {
+        var on = [];
+        for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) on.push(i);
+        try { localStorage.setItem(key, JSON.stringify(on)); }
+        catch (e) { /* privater Modus – Haken gelten dann nur für diese Seite */ }
+      }
+
+      function paint() {
+        var done = 0;
+        for (var i = 0; i < boxes.length; i++) {
+          var row = boxes[i].parentNode;
+          if (boxes[i].checked) { done++; row.className = "sb-check-label sb-check-label--done"; }
+          else                  { row.className = "sb-check-label"; }
+        }
+        if (count) count.textContent = done + " / " + total + " erledigt";
+        list.className = done === total && total > 0 ? "sb-check sb-check--done" : "sb-check";
+      }
+
+      for (var i = 0; i < boxes.length; i++) {
+        var idx = parseInt(boxes[i].getAttribute("data-i"), 10);
+        if (saved.indexOf(idx) !== -1) boxes[i].checked = true;
+        boxes[i].addEventListener("change", function () { store(); paint(); });
+      }
+      paint();
+    }
+  })();
 
   // ── Hotspot (Bildklick) ───────────────────────────────────────────
   document.querySelectorAll('.sb-quiz[data-type="hotspot"]').forEach(function (quiz) {

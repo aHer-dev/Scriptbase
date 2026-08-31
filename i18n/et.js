@@ -23,6 +23,7 @@ export default {
   'block.luecke':       'Lünktekst',
   'block.zuordnung':    'Sobitamine',
   'block.hotspot':      'Pildiklõps',
+  'block.checkliste':   'Kontrollnimekiri',
 
   // sidebar
   'sidebar.title':          'Peatükid',
@@ -68,6 +69,8 @@ export default {
   'blocks.ph.right':          'Parem…',
   'blocks.ph.hotspot_q':      'Küsimus: klõpsa õigele kohale…',
   'blocks.ph.hotspot_label':  'Silt (valikuline)',
+  'blocks.ph.checkliste_title':'Kontrollnimekirja pealkiri — valikuline',
+  'blocks.ph.checkliste_item': 'Punkt, mille saab linnutada…',
   'blocks.ph.image_hint':     'Lohista pilt siia või:',
   'blocks.ph.muscle_name':    'Lihase nimi (nt M. gluteus maximus)…',
   'blocks.ph.muskel_field':   'Sisesta {{label}}…',
@@ -95,6 +98,10 @@ export default {
   'blocks.quiz.gap_label':      'Lünk {{n}}:',
   'blocks.quiz.matching':       '⇔ Sobitamine',
   'blocks.quiz.hotspot':        '🎯 Pildiklõps',
+  'blocks.checkliste.label':       '☑ Kontrollnimekiri',
+  'blocks.checkliste.add':         '+ Punkt',
+  'blocks.checkliste.box_title':   'Linnutada saab valmis kursusel',
+  'blocks.checkliste.remove_title':'Eemalda punkt',
 
   // blocks – table
   'blocks.table.add_row': '+ Rida',
@@ -203,4 +210,19 @@ export default {
   'app.clear_text':           'Kas soovite praeguse kursuse tõesti kustutada?\nKõik salvestamata muudatused lähevad kaduma.',
   'app.clear_confirm':        'Jah, kustuta',
   'app.clear_cancel':         'Tühista',
+
+  // Paneeli osa "Kursuse leht" (parem veerg)
+  'panel.page.title':          'Kursuse leht',
+  'panel.page.label':          'Päis',
+  'panel.page.label_ph':       'nt KNK — plokk 4.1',
+  'panel.page.description':    'Lühikirjeldus',
+  'panel.page.description_ph': 'Üks-kaks lauset tiitellehele…',
+  'panel.page.author':         'Autor',
+  'panel.page.author_ph':      'Nimi',
+  'panel.page.elements':       'Lehe elemendid',
+  'panel.page.hero':           'Tiitelleht',
+  'panel.page.progress':       'Edenemisriba',
+  'panel.page.toc':            'Kursuse ülevaade',
+  'panel.page.score':          'Punktisumma',
+  'panel.page.hint':           'Riba ja ülevaade ilmuvad alates kahest peatükist. Kehtib SCORM-ekspordi kohta.',
 };

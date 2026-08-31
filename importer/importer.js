@@ -871,6 +871,20 @@ function collectForeignBlocks(el, ctx) {
     if (block) return [block];
   }
 
+  // Checkliste aus dem eigenen Export – ohne diesen Zweig würden die
+  // Punkte beim Wiedereinlesen zu einer gewöhnlichen Liste
+  if (has("sb-check")) {
+    const items = [...el.querySelectorAll(".sb-check-text")]
+      .map(i => i.innerHTML.trim())
+      .filter(Boolean);
+    if (items.length > 0) {
+      const block = createBlock(BLOCK_TYPES.CHECKLISTE);
+      block.title = el.querySelector(".sb-check-title")?.innerHTML.trim() || "";
+      block.items = items;
+      return [block];
+    }
+  }
+
   // ── Einzelfrage: .q-item[data-correct] mit .q-text / .q-option ──
   if (has("q-item") || (el.hasAttribute("data-correct") && el.querySelector(".q-option"))) {
     const question = el.querySelector(".q-text, .question, .q-title")?.innerHTML.trim() || "";

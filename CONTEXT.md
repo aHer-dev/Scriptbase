@@ -38,25 +38,26 @@ Sekundär: Kolleg:innen die Kurse bearbeiten sollen (muss Laien-bedienbar sein)
 | `core/state.js` | ✅ fertig | Pub/Sub, Persistenz, activeChapterId-Bug gefixt; Mode-State (`getMode`/`setMode`/`subscribeMode`) ergänzt |
 | `core/course.js` | ✅ fertig | activeChapterId aus Course-Objekt entfernt (war falsch) |
 | `core/chapter.js` | ✅ fertig | |
-| `core/block-types.js` | ✅ fertig | 18 Block-Typen: Inhalt (7) + Lern-Boxen (4) + Interaktion (7: quiz, quiz_multi, true_false, luecke, zuordnung, hotspot) |
+| `core/block-types.js` | ✅ fertig | 23 Block-Typen: Inhalt (8) + Lern-Boxen (8) + Interaktion (7: quiz, quiz_multi, true_false, luecke, zuordnung, hotspot, checkliste) |
 | `core/utils.js` | ✅ fertig | inkl. now() (war anfangs fehlend) |
 | `scorm/moodle-compat.js` | ✅ fertig | 1.2 ↔ 2004 Mapping |
 | `sidebar/sidebar.js` | ✅ fertig | Kapitel-Liste, CRUD, Drag&Drop |
 | `editor/editor.js` | ✅ fertig | Block-CRUD: hinzufügen, löschen, verschieben, inline editieren; `addBlockToActiveChapter(type)` export |
-| `editor/blocks.js` | ✅ fertig | Alle 18 Block-Typen: contenteditable Inline-Editing, block-shell mit Toolbar (↑↓✕), neue Interaction-UIs |
+| `editor/blocks.js` | ✅ fertig | Alle 23 Block-Typen: contenteditable Inline-Editing, block-shell mit Toolbar (↑↓✕), neue Interaction-UIs |
 | `design/themes.js` | ✅ fertig | 7 Themes; Block-Palette in 3 Gruppen (Inhalt/Lern-Boxen/Interaktion); ruft `addBlockToActiveChapter` auf |
 | `design/renderer.js` | ✅ fertig | applyPreview() liest `theme[mode]` → setzt --ed-* + --cf-* + Overrides |
 | `importer/importer.js` | ✅ fertig | JSZip, imsmanifest.xml Parser, HTML→Blöcke, Lern-Boxen per class, MC-Quiz (atm-frage) |
 | `importer/prompt-dialog.js` | ✅ fertig | KI-Prompt-Vorlage Modal mit Copy-Button |
-| `exporter/manifest.js` | ✅ SCORM 1.2 | 2004 ist Stub |
+| `exporter/manifest.js` | ✅ fertig | SCORM 1.2 und 2004 4th Edition; Bestehensgrenze aus config.js |
 | `exporter/scorm-runtime.js` | ✅ fertig | Tracking-Script für exportierte Seiten |
 | `exporter/zip-builder.js` | ✅ fertig | JSZip dynamisch geladen |
+| `exporter/page-chrome.js` | ✅ fertig | Deckblatt, Ablaufübersicht, Fortschrittsbalken, Punktestand; abschaltbar über `course.pageChrome` |
+| `editor/page-settings.js` | ✅ fertig | Panel-Sektion „Kursseite": Kopfzeile/Beschreibung/Autor + Schalter für die Seitenelemente |
 
 ### Noch ausstehend (nächste Phasen)
 
 | Modul | Was fehlt | Phase |
 |---|---|---|
-| `exporter/exporter.js` | chapterToHTML + blockToHTML für alle 18 Block-Typen; SCORM-Tracking für Interaktionen (choice, true-false, fill-in, matching, performance) | Phase 7 |
 | Polish | Autosave-Indikator, Keyboard-Shortcuts | Phase 8 |
 
 ### Bekannte Fixes die bereits gemacht wurden

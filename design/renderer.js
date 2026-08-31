@@ -335,6 +335,36 @@ select.sb-blank { padding: 4px 8px; cursor: pointer; min-width: 120px; }
 .sb-hs-dot.sb-opt--err { background: #ef4444; }
 .sb-hs-dot:disabled { cursor: default; }
 
+/* ── Checkliste zum Abhaken ──────────────────────────────────────── */
+.sb-check {
+  /* Grundfarbe statt Tipp-Farbe: der Reader überschreibt --cf-tipp-bg,
+     nicht aber --cf-tipp – Rand und Fläche liefen sonst auseinander. */
+  border-left: 4px solid var(--cf-primary);
+  background: rgba(127,127,127,0.10);
+  padding: 16px 20px; margin: 16px 0; border-radius: 0 8px 8px 0;
+  transition: border-color 0.2s;
+}
+.sb-check--done { border-left-color: #22c55e; }
+.sb-check-title { margin: 0 0 10px; font-weight: 600; }
+.sb-check-list  { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.sb-check-label {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 6px 8px; border-radius: 6px; cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
+.sb-check-label:hover { background: rgba(0,0,0,0.05); }
+.sb-check-box {
+  width: 17px; height: 17px; margin: 2px 0 0; flex: 0 0 auto;
+  accent-color: var(--cf-primary); cursor: pointer;
+}
+.sb-check-text { flex: 1; }
+.sb-check-label--done .sb-check-text { opacity: 0.55; text-decoration: line-through; }
+.sb-check-count { margin: 10px 0 0; font-size: 0.85em; opacity: 0.65; }
+.sb-check--done .sb-check-count { opacity: 1; color: #16a34a; font-weight: 600; }
+@media print {
+  .sb-check-label--done .sb-check-text { text-decoration: none; opacity: 1; }
+}
+
 /* ── Nav-Buttons ─────────────────────────────────────────────────── */
 .cf-nav-btn { color: var(--cf-nav-text); text-decoration: none; padding: 6px 16px; border-radius: 6px; background: rgba(255,255,255,0.12); transition: background 0.15s; }
 .cf-nav-btn:hover { background: rgba(255,255,255,0.22); }

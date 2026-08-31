@@ -19,6 +19,7 @@ import { PROGRESS_RUNTIME_JS } from "./progress-runtime.js";
 import {
   courseStats, chapterStats, renderHero, renderProgressBar,
   renderChapterList, renderChapterHead, renderScoreFloat, renderPageMeta,
+  chromeEnabled,
 } from "./page-chrome.js";
 import { generateCSS } from "../design/renderer.js";
 import { escapeHTML, slugify } from "../core/utils.js";
@@ -116,6 +117,12 @@ export function chapterToHTML(course, chapter, opts = {}) {
   const chStats      = chapterStats(chapter);
   const isFirst      = pageNum === 1;
 
+  // Seitenelemente lassen sich pro Kurs im Panel rechts abschalten
+  const showHero     = chromeEnabled(course, "hero");
+  const showProgress = chromeEnabled(course, "progress") && pageTotal > 1;
+  const showToc      = chromeEnabled(course, "toc");
+  const showScore    = chromeEnabled(course, "score");
+
   const blocksHTML = (chapter.blocks || []).map(blockToHTML).join("\n");
 
   const prevBtn = prevHref
@@ -125,8 +132,9 @@ export function chapterToHTML(course, chapter, opts = {}) {
     ? `<a class="cf-nav-btn" href="${nextHref}">${t('exporter.nav_next')}</a>`
     : `<span></span>`;
 
-  // Kapiteltitel steht auf Seite 1 unter dem Kurstitel, sonst schon im Kopf
-  const chapterHeading = isFirst && pageTotal > 1
+  // Kapiteltitel steht auf Seite 1 unter dem Kurstitel, sonst schon im Kopf.
+  // Ohne Deckblatt trägt ihn keiner mehr – dann steht er hier immer.
+  const chapterHeading = (!showHero || (isFirst && pageTotal > 1))
     ? `<h2 class="cf-chapter-title">${escapeHTML(chapter.title)}</h2>`
     : "";
 
@@ -140,10 +148,10 @@ export function chapterToHTML(course, chapter, opts = {}) {
 </head>
 <body>
   ${renderPageMeta(course, chapter, pageNum, pageTotal, courseTotals)}
-  ${renderHero(course, chapter, courseTotals, chStats, isFirst)}
-  ${pageTotal > 1 ? renderProgressBar() : ""}
+  ${showHero ? renderHero(course, chapter, courseTotals, chStats, isFirst) : ""}
+  ${showProgress ? renderProgressBar() : ""}
   <main class="cf-container">
-    ${renderChapterList(pages, chapter.id, !isFirst)}
+    ${showToc ? renderChapterList(pages, chapter.id, !isFirst) : ""}
     ${renderChapterHead(chapter, pageNum, pageTotal, chStats)}
     ${chapterHeading}
     ${blocksHTML}
@@ -153,7 +161,7 @@ export function chapterToHTML(course, chapter, opts = {}) {
       ${nextBtn}
     </nav>
   </main>
-  ${renderScoreFloat(courseTotals.questions)}
+  ${showScore ? renderScoreFloat(courseTotals.questions) : ""}
   <script src="../shared/scorm.js"></script>
   <script src="../shared/quiz.js"></script>
   <script src="../shared/progress.js"></script>
