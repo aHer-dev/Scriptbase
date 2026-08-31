@@ -13,3 +13,6 @@ Thumbs.db
 # Temporäre Dateien
 *.tmp
 *.bak
+
+# Importiertes Kursmaterial (nicht ins öffentliche Repo)
+Dateien/
