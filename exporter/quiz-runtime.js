@@ -12,6 +12,12 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
 
   function track(id, type, response, correct) {
     if (window.SB && window.SB.track) window.SB.track(id, type, response, correct);
+    // Punktestand-Anzeige in shared/progress.js hört hierauf
+    try {
+      document.dispatchEvent(new CustomEvent("sb:answer", {
+        detail: { id: id, type: type, correct: !!correct }
+      }));
+    } catch (e) { /* kein CustomEvent-Konstruktor – Anzeige bleibt dann leer */ }
   }
 
   function showFb(el, correct, wrongHint) {

@@ -529,11 +529,11 @@ html, body {
 .atm-quiz:hover    { box-shadow: 0 0 18px rgba(139,92,246,.18);  }
 .atm-aufgabe:hover { box-shadow: 0 0 18px rgba(16,185,129,.18);  }
 
-.atm-merke strong,
-.atm-klinik strong,
-.atm-tipp strong,
-.atm-quiz strong,
-.atm-aufgabe strong {
+.atm-merke   > strong:first-child,
+.atm-klinik  > strong:first-child,
+.atm-tipp    > strong:first-child,
+.atm-quiz    > strong:first-child,
+.atm-aufgabe > strong:first-child {
   display: block;
   font-size: 10px;
   font-weight: 800;
@@ -542,11 +542,11 @@ html, body {
   margin-bottom: 8px;
 }
 
-.atm-merke strong   { color: var(--ed-merke);   }
-.atm-klinik strong  { color: var(--ed-klinik);  }
-.atm-tipp strong    { color: var(--ed-tipp);    }
-.atm-quiz strong    { color: var(--ed-quiz);    }
-.atm-aufgabe strong { color: var(--ed-aufgabe); }
+.atm-merke   > strong:first-child { color: var(--ed-merke);   }
+.atm-klinik  > strong:first-child { color: var(--ed-klinik);  }
+.atm-tipp    > strong:first-child { color: var(--ed-tipp);    }
+.atm-quiz    > strong:first-child { color: var(--ed-quiz);    }
+.atm-aufgabe > strong:first-child { color: var(--ed-aufgabe); }
 
 /* Klinik Titelfeld */
 .atm-klinik .lernbox-title-input {
@@ -2257,4 +2257,97 @@ figure.drop-zone {
   .reader-exit-label { display: none; }
   .reader-pos        { min-width: 36px; font-size: 11px; }
   .reader-font-ctrl  { display: none; }
+}
+
+/* ── Import-Report ──────────────────────────────────────────────────
+   Kurze Rückmeldung nach dem ZIP-Import: wie viel angekommen ist und
+   wie viel bewusst übersprungen wurde. Klick oder 8 s blenden aus.     */
+
+.import-report {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1200;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 13px 16px;
+  border: 1px solid var(--ed-glass-border);
+  border-radius: 10px;
+  background: var(--ed-panel);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  color: var(--ed-text);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: pointer;
+  animation: fadeUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.import-report strong {
+  font-size: 13.5px;
+  color: var(--ed-accent);
+}
+
+.import-report-sub {
+  color: var(--ed-text-muted);
+  font-size: 12px;
+}
+
+.import-report--closing {
+  animation: fadeOut 0.18s ease both;
+}
+
+@media (max-width: 700px) {
+  .import-report { left: 16px; right: 16px; max-width: none; }
+}
+
+/* ── Warnung bei fehlgeschlagenem Autosave ──────────────────────────
+   Muss auffallen: der Kurs liegt sonst nur im Arbeitsspeicher und ist
+   beim nächsten Neuladen weg.                                         */
+
+.save-warning {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 1400;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: min(620px, calc(100vw - 32px));
+  padding: 14px 18px;
+  border: 1px solid rgba(239, 68, 68, 0.55);
+  border-radius: 10px;
+  background: var(--ed-panel);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.34);
+  color: var(--ed-text);
+  font-size: 13px;
+  line-height: 1.45;
+  /* Eigene Keyframes: fadeUp endet auf transform:none und würde
+     die Zentrierung per translateX(-50%) wieder auslöschen. */
+  animation: saveWarnIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes saveWarnIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(14px); }
+  to   { opacity: 1; transform: translateX(-50%); }
+}
+
+.save-warning[hidden] { display: none; }
+
+.save-warning-text  { display: flex; flex-direction: column; gap: 2px; }
+.save-warning-title { color: #ef4444; font-size: 13.5px; }
+.save-warning-body  { color: var(--ed-text-muted); }
+.save-warning-btn   { flex-shrink: 0; white-space: nowrap; }
+
+.status-text--error { color: #ef4444; font-weight: 600; }
+
+@media (max-width: 700px) {
+  .save-warning { flex-direction: column; align-items: stretch; gap: 10px; }
+}
+
+.import-report-warn {
+  color: #f59e0b;
+  font-size: 12px;
 }

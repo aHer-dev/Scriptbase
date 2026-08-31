@@ -22,6 +22,7 @@ import { READER_RUNTIME_JS } from "./reader-runtime.js";
 import { generateWebCSS } from "../design/renderer.js";
 import { escapeHTML, slugify } from "../core/utils.js";
 import { buildZip } from "./zip-builder.js";
+import { t } from "../i18n.js";
 
 export function initWebExportButton(button) {
   button.addEventListener("click", runWebExport);
@@ -63,7 +64,13 @@ async function runWebExport() {
   files["shared/quiz.js"]   = QUIZ_RUNTIME_JS;
   files["shared/reader.js"] = READER_RUNTIME_JS;
 
-  await buildZip(files, `${courseSlug}_web.zip`);
+  // Wie beim SCORM-Export: JSZip kommt vom CDN und kann ausbleiben.
+  try {
+    await buildZip(files, `${courseSlug}_web.zip`);
+  } catch (err) {
+    console.error("Web-Export fehlgeschlagen:", err);
+    alert(t('exporter.zip_failed'));
+  }
 }
 
 // ── Index-Seite ───────────────────────────────────────────────────────

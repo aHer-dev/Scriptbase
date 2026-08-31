@@ -43,6 +43,7 @@ function buildManifest12(course, pages, manifestId) {
       <file href="shared/style.css"/>
       <file href="shared/scorm.js"/>
       <file href="shared/quiz.js"/>
+      <file href="shared/progress.js"/>
     </resource>`).join("");
 
   return `<?xml version="1.0" encoding="UTF-8"?>

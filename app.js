@@ -269,10 +269,25 @@ function initStatusbar() {
   State.subscribe(course => {
     if (!course) {
       statusText.textContent = t('app.status_no_course');
+      statusText.classList.remove("status-text--error");
+      hideSaveWarning();
       return;
     }
-    const n = course.chapters?.length ?? 0;
-    statusText.textContent = t('app.status_chapters', { n, time: formatTime(course.updatedAt) });
+    const n    = course.chapters?.length ?? 0;
+    const save = State.getSaveState();
+
+    // Die Uhrzeit stammt aus der letzten ERFOLGREICHEN Speicherung,
+    // nicht aus updatedAt – sonst meldet die Leiste einen Stand,
+    // der gar nicht auf der Platte liegt.
+    if (save.ok) {
+      statusText.textContent = t('app.status_chapters', { n, time: formatTime(save.lastSavedAt) });
+      statusText.classList.remove("status-text--error");
+      hideSaveWarning();
+    } else {
+      statusText.textContent = t('app.status_unsaved', { n });
+      statusText.classList.add("status-text--error");
+      showSaveWarning(save);
+    }
   });
 
   // Farbpunkt: Panel auf-/zuklappen
@@ -297,6 +312,48 @@ function initStatusbar() {
 function formatTime(iso) {
   if (!iso) return "–";
   return new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Bytes lesbar machen – unter 1 MB in KB, sonst in MB. */
+function formatBytes(bytes) {
+  if (!bytes) return "0 KB";
+  if (bytes < 1048576) return Math.round(bytes / 1024) + " KB";
+  return (bytes / 1048576).toFixed(1) + " MB";
+}
+
+// ── Warnung bei fehlgeschlagener Speicherung ───────────────────────
+// Autosave kann scheitern (voller localStorage, privater Modus). Ohne
+// sichtbaren Hinweis merkt man das erst, wenn beim Neuladen alles weg ist.
+
+function showSaveWarning(save) {
+  let el = document.getElementById("save-warning");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "save-warning";
+    el.className = "save-warning";
+    el.setAttribute("role", "alert");
+    el.innerHTML = `
+      <div class="save-warning-text">
+        <strong class="save-warning-title"></strong>
+        <span class="save-warning-body"></span>
+      </div>
+      <button class="btn btn-primary save-warning-btn"></button>
+    `;
+    el.querySelector(".save-warning-btn").addEventListener("click", saveProject);
+    document.body.appendChild(el);
+  }
+
+  el.querySelector(".save-warning-title").textContent = t('app.save_failed_title');
+  el.querySelector(".save-warning-body").textContent = save.quotaExceeded
+    ? t('app.save_failed_quota', { size: formatBytes(save.bytes) })
+    : t('app.save_failed_generic');
+  el.querySelector(".save-warning-btn").textContent = t('app.save_failed_action');
+  el.hidden = false;
+}
+
+function hideSaveWarning() {
+  const el = document.getElementById("save-warning");
+  if (el) el.hidden = true;
 }
 
 // ── App-Start ──────────────────────────────────────────────────────

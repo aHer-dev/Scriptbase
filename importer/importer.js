@@ -1,7 +1,7 @@
 /**
  * importer/importer.js – ZIP-Import
  * ===================================
- * Liest eine SCORM 1.2 ZIP ein und konvertiert den Inhalt in CourseForge-Kurs-Daten.
+ * Liest eine SCORM 1.2 ZIP ein und konvertiert den Inhalt in ScriptBase-Kurs-Daten.
  *
  * Ablauf:
  *   1. JSZip dynamisch laden (gleicher Pattern wie exporter/zip-builder.js)
@@ -10,6 +10,10 @@
  *      Fallback: alle .html-Dateien sortiert
  *   4. Pro HTML-Datei: DOMParser → Blöcke via collectBlocks()
  *   5. createCourse() + createChapter() + State.setCourse()
+ *
+ * Import-Philosophie: verlustarm. Was nicht auf einen Spezial-Block passt,
+ * landet als Text-Block – niemals im Nichts. Was bewusst verworfen wird
+ * (Navigation, Fortschrittsbalken, Icons), taucht im Import-Report auf.
  *
  * Abhängigkeiten: core/state.js, core/course.js, core/chapter.js, core/block-types.js
  */
@@ -22,6 +26,7 @@ import { loadProjectFromFile } from "../core/project-io.js";
 import { t } from "../i18n.js";
 
 const JSZIP_CDN = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js";
+const SVG_NS    = "http://www.w3.org/2000/svg";
 let jszipPromise = null;
 
 // ── Public API ──────────────────────────────────────────────────────
@@ -111,17 +116,23 @@ async function importZip(file) {
   }
 
   // Kurs aufbauen
-  const course = createCourse(courseTitle);
+  const course  = createCourse(courseTitle);
+  const report  = newReport();
 
   for (const { title: titleHint, href } of chapters) {
     const htmlEntry = resolveFile(fileMap, href);
     if (!htmlEntry) {
       console.warn(`Importer: HTML-Datei nicht gefunden: ${href}`);
+      report.missing.push(href);
       continue;
     }
     const html = new TextDecoder("utf-8").decode(await htmlEntry.async("arraybuffer"));
     const chapterTitle = titleHint || extractHtmlTitle(html) || hrefToTitle(href);
-    const blocks = htmlToBlocks(html);
+    // Bilder und Stylesheets vorab aus der ZIP holen – der Block-Walk
+    // selbst ist synchron und kann nicht nachladen.
+    const assets = await loadAssets(fileMap, html, htmlEntry.name, report);
+    report.assetBytes += assets.bytes;
+    const blocks = htmlToBlocks(html, report, assets);
     const chapter = createChapter(chapterTitle, 0);
     chapter.blocks = blocks;
     addChapter(course, chapter);
@@ -133,6 +144,7 @@ async function importZip(file) {
   }
 
   State.setCourse(course);
+  finishReport(report, course);
 }
 
 // ── ZIP-Hilfsfunktionen ──────────────────────────────────────────────
@@ -160,6 +172,130 @@ function resolveFile(fileMap, href) {
   return fileMap[normalized]
     ?? Object.values(fileMap).find(f => f.name.endsWith(normalized))
     ?? null;
+}
+
+// ── Assets aus der ZIP ───────────────────────────────────────────────
+//
+// Bilder und Stylesheets liegen als eigene Dateien im Paket. Nach dem
+// Import ist die ZIP weg, ein relativer Pfad wie "images/ohr.png" zeigt
+// dann ins Leere. Deshalb werden Bilder als Data-URI eingebettet und
+// externes CSS mitgelesen (sonst verlieren Inline-SVGs ihre Formatierung).
+
+const IMAGE_MIME = {
+  png: "image/png",   jpg: "image/jpeg", jpeg: "image/jpeg",
+  gif: "image/gif",   svg: "image/svg+xml", webp: "image/webp",
+  bmp: "image/bmp",   avif: "image/avif",   ico: "image/x-icon",
+};
+
+const MEDIA_EXT = new Set(["mp3", "wav", "ogg", "m4a", "aac", "mp4", "webm", "mov", "avi"]);
+
+function emptyAssets() {
+  return { images: {}, css: "", bytes: 0 };
+}
+
+/**
+ * Lädt die von einer HTML-Seite referenzierten Assets aus der ZIP.
+ *
+ * @param {object} fileMap  Pfad → JSZip-Entry
+ * @param {string} html     Inhalt der HTML-Datei
+ * @param {string} baseHref Pfad der HTML-Datei in der ZIP (für relative Angaben)
+ * @param {object} report
+ * @returns {Promise<{images: Record<string,string>, css: string, bytes: number}>}
+ */
+async function loadAssets(fileMap, html, baseHref, report) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const out = emptyAssets();
+
+  // Externe Stylesheets
+  const cssParts = [];
+  for (const link of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
+    const href  = link.getAttribute("href");
+    const entry = resolveAsset(fileMap, href, baseHref);
+    if (!entry) { noteSkipped(report, `<link> ${href}`); continue; }
+    try {
+      cssParts.push(await entry.async("string"));
+    } catch (err) {
+      console.warn(`Importer: Stylesheet ${href} nicht lesbar.`, err);
+      noteSkipped(report, `<link> ${href}`);
+    }
+  }
+  out.css = cssParts.join("\n");
+
+  // Bilder
+  const srcs = new Set();
+  doc.querySelectorAll("img[src]").forEach(el => srcs.add(el.getAttribute("src")));
+  doc.querySelectorAll("source[srcset]").forEach(el => {
+    const first = (el.getAttribute("srcset") || "").split(",")[0]?.trim().split(/\s+/)[0];
+    if (first) srcs.add(first);
+  });
+
+  for (const src of srcs) {
+    if (!src || /^(data:|https?:|\/\/)/i.test(src)) continue;   // schon eingebettet oder extern
+    const entry = resolveAsset(fileMap, src, baseHref);
+    if (!entry) { noteMissingAsset(report, src); continue; }
+
+    const ext  = fileExtension(src);
+    const mime = IMAGE_MIME[ext];
+    if (!mime) { noteMissingAsset(report, src); continue; }
+
+    try {
+      const base64 = await entry.async("base64");
+      out.images[src] = `data:${mime};base64,${base64}`;
+      out.bytes += Math.round(base64.length * 0.75);
+    } catch (err) {
+      console.warn(`Importer: Bild ${src} nicht lesbar.`, err);
+      noteMissingAsset(report, src);
+    }
+  }
+
+  // Medien nur vermerken – ScriptBase hat dafür (noch) keinen Blocktyp
+  doc.querySelectorAll("audio[src], video[src], audio source[src], video source[src]")
+    .forEach(el => {
+      const src = el.getAttribute("src");
+      if (src && MEDIA_EXT.has(fileExtension(src))) noteLostMedia(report, src);
+    });
+
+  return out;
+}
+
+/**
+ * Findet eine Asset-Datei in der ZIP – relativ zur HTML-Datei, absolut,
+ * und notfalls über den Dateinamen.
+ * @returns {object|null} JSZip-Entry
+ */
+function resolveAsset(fileMap, href, baseHref) {
+  if (!href) return null;
+  const clean = href.split("#")[0].split("?")[0];
+  if (!clean) return null;
+
+  const dir = baseHref.includes("/") ? baseHref.replace(/\/[^/]*$/, "/") : "";
+  const candidates = [
+    normalizeZipPath(dir + clean),
+    normalizeZipPath(clean),
+    clean.replace(/^\.?\//, ""),
+  ];
+  for (const c of candidates) {
+    if (c && fileMap[c]) return fileMap[c];
+  }
+
+  // Letzter Ausweg: gleicher Dateiname irgendwo im Paket
+  const tail = clean.split("/").pop();
+  return Object.values(fileMap).find(f => f.name === tail || f.name.endsWith("/" + tail)) ?? null;
+}
+
+/** "pages/../images/a.png" → "images/a.png" */
+function normalizeZipPath(path) {
+  const out = [];
+  for (const part of String(path).split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return out.join("/");
+}
+
+function fileExtension(path) {
+  return (path.split("/").pop().split(".").pop() || "").toLowerCase();
 }
 
 /** "pages/01_intro.html" → "Intro" */
@@ -219,30 +355,123 @@ function extractHtmlTitle(htmlString) {
 /**
  * Parst einen HTML-String und gibt ein Array von Block-Objekten zurück.
  * @param {string} htmlString
+ * @param {object} [report]
  * @returns {object[]}
  */
-function htmlToBlocks(htmlString) {
+function htmlToBlocks(htmlString, report = newReport(), assets = emptyAssets()) {
   const doc = new DOMParser().parseFromString(htmlString, "text/html");
-  const root = doc.querySelector("main, article, .content, #content, body");
+
+  // Wurzel in Prioritätsreihenfolge suchen.
+  // Wichtig: NICHT querySelector("main, article, …, body") – eine Selektor-Liste
+  // liefert das erste Element in Dokumentreihenfolge, und <body> ist Vorfahr
+  // von allem anderen, gewinnt also immer.
+  const root = doc.querySelector("main")
+    || doc.querySelector("article")
+    || doc.querySelector(".content")
+    || doc.querySelector("#content")
+    || doc.body;
   if (!root) return [];
-  // Immer Kinder des Root verarbeiten, nie Root selbst als Block
-  return collectChildBlocks(root);
+
+  const ctx = {
+    // Externe Stylesheets kommen vor dem Dokument-CSS, damit <style>
+    // im Dokument wie im Browser das letzte Wort behält.
+    css:    extractCssContext(doc, assets.css),
+    script: extractScriptText(doc),
+    assets,
+    report,
+  };
+
+  const blocks = collectChildBlocks(root, ctx);
+  // Erst am Ende zählen: während des Walks würden verschachtelte Mappings
+  // (z. B. .dis-card mit eigenem Körper) ihre Blöcke doppelt melden.
+  blocks.forEach(b => countBlock(report, b.type));
+  return blocks;
 }
 
 /**
- * Rekursiver Walk: konvertiert ein DOM-Element in 0-n Block-Objekte.
+ * Walk über die Kindknoten eines Elements.
+ *
+ * Anders als ein reiner Element-Walk berücksichtigt das auch Text, der direkt
+ * im Container steht ("mixed content"). Genau dort ging bisher der Großteil
+ * fremder Inhalte verloren: <div class="box">Titel-Div + loser Text</div>.
+ *
  * @param {Element} el
+ * @param {object} ctx
  * @returns {object[]}
  */
-function collectBlocks(el) {
+function collectChildBlocks(el, ctx) {
+  const out = [];
+  let run = [];              // gesammelte Inline-Fragmente
+  let lastWasElement = false;
+
+  const flush = () => {
+    const html = run.join("").trim();
+    run = [];
+    lastWasElement = false;
+    if (!html || !stripTags(html)) return;
+    const block = createBlock(BLOCK_TYPES.TEXT);
+    block.content = html;
+    out.push(block);
+  };
+
+  for (const node of el.childNodes) {
+    // Reiner Text
+    if (node.nodeType === 3) {
+      const txt = node.textContent;
+      if (txt.trim()) {
+        run.push(escapeHtml(txt));
+        lastWasElement = false;
+      } else if (run.length) {
+        run.push(" ");
+      }
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+
+    // Bedien-Elemente auch dann filtern, wenn sie inline sind
+    // (z. B. <span class="quiz-badge">3 Fragen</span>)
+    if (isChrome(node, node.tagName.toLowerCase())) {
+      noteSkipped(ctx.report, describeEl(node, node.tagName.toLowerCase()));
+      continue;
+    }
+
+    // Inline-Element ohne Block-Kinder → Teil des laufenden Textes
+    if (isInline(node) && !hasBlockChildren(node)) {
+      if (lastWasElement) run.push(" ");
+      run.push(node.outerHTML);
+      lastWasElement = true;
+      continue;
+    }
+
+    flush();
+    out.push(...collectBlocks(node, ctx));
+  }
+  flush();
+  return out;
+}
+
+/**
+ * Konvertiert ein Element in 0-n Block-Objekte.
+ * @param {Element} el
+ * @param {object} ctx
+ * @returns {object[]}
+ */
+function collectBlocks(el, ctx) {
   const tag = el.tagName?.toLowerCase();
   if (!tag) return [];
-  const cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
+
+  // ── Chrome: Navigation, Fortschritt, Platzhalter ───────────────
+  if (isChrome(el, tag)) {
+    noteSkipped(ctx.report, describeEl(el, tag));
+    return [];
+  }
 
   // ── Überschriften ──────────────────────────────────────────────
   if (/^h[1-6]$/.test(tag)) {
+    const content = el.innerHTML.trim();
+    if (!stripTags(content)) return [];
     const block = createBlock(BLOCK_TYPES.HEADING);
-    block.content = el.textContent.trim();
+    block.content = content;
     block.level   = Math.min(3, parseInt(tag[1], 10));
     return [block];
   }
@@ -250,7 +479,7 @@ function collectBlocks(el) {
   // ── Absatz ─────────────────────────────────────────────────────
   if (tag === "p") {
     const html = el.innerHTML.trim();
-    if (!html) return [];
+    if (!stripTags(html)) return [];
     const block = createBlock(BLOCK_TYPES.TEXT);
     block.content = html;
     return [block];
@@ -258,7 +487,9 @@ function collectBlocks(el) {
 
   // ── Listen ─────────────────────────────────────────────────────
   if (tag === "ul" || tag === "ol") {
-    const items = [...el.querySelectorAll(":scope > li")].map(li => li.innerHTML.trim());
+    const items = [...el.querySelectorAll(":scope > li")]
+      .map(li => li.innerHTML.trim())
+      .filter(html => stripTags(html));
     if (items.length === 0) return [];
     const block = createBlock(BLOCK_TYPES.LIST);
     block.items   = items;
@@ -266,11 +497,18 @@ function collectBlocks(el) {
     return [block];
   }
 
+  // ── Zuordnungs-Tabelle (Select je Zeile) vor der Standard-Tabelle ──
+  if (tag === "table" && isMatchTable(el)) {
+    const block = matchTableToZuordnung(el, ctx);
+    if (block) return [block];
+    // kein verwertbares Paar → als normale Tabelle weiterreichen
+  }
+
   // ── Tabelle ────────────────────────────────────────────────────
   if (tag === "table") {
     const rows = [...el.querySelectorAll("tr")].map(tr =>
       [...tr.querySelectorAll("td, th")].map(cell => cell.innerHTML.trim())
-    );
+    ).filter(r => r.length > 0);
     if (rows.length === 0) return [];
     const block = createBlock(BLOCK_TYPES.TABLE);
     block.rows = rows;
@@ -282,7 +520,7 @@ function collectBlocks(el) {
 
   // ── Bild ───────────────────────────────────────────────────────
   if (tag === "img") {
-    const src = el.getAttribute("src") || "";
+    const src = resolveImageSrc(el.getAttribute("src"), ctx);
     if (!src) return [];
     const block = createBlock(BLOCK_TYPES.IMAGE);
     block.src = src;
@@ -293,98 +531,157 @@ function collectBlocks(el) {
   // ── Figure (Bild + Caption) ────────────────────────────────────
   if (tag === "figure") {
     const img = el.querySelector("img");
-    if (!img) return collectChildBlocks(el);
-    const src = img.getAttribute("src") || "";
-    if (!src) return [];
+    const svg = el.querySelector("svg");
+    if (!img && !svg) return collectChildBlocks(el, ctx);
     const block = createBlock(BLOCK_TYPES.IMAGE);
-    block.src     = src;
-    block.alt     = img.getAttribute("alt") || "";
+    block.src     = img ? resolveImageSrc(img.getAttribute("src"), ctx)
+                        : svgToDataUri(svg, ctx.css);
+    block.alt     = img?.getAttribute("alt") || "";
     block.caption = el.querySelector("figcaption")?.textContent.trim() || "";
+    if (!block.src) return [];
     return [block];
   }
+
+  // ── Inline-SVG → Bild mit Data-URI ─────────────────────────────
+  // Der häufigste Grund für "Assets fehlen": Grafiken stecken als <svg>
+  // direkt im HTML statt als Datei. Wir serialisieren sie mitsamt der
+  // relevanten CSS-Regeln zu einem eigenständigen Bild.
+  if (tag === "svg") {
+    if (isIconSvg(el)) {
+      noteSkipped(ctx.report, "<svg> (Icon)");
+      return [];
+    }
+    const src = svgToDataUri(el, ctx.css);
+    if (!src) return [];
+    const block = createBlock(BLOCK_TYPES.IMAGE);
+    block.src = src;
+    block.alt = el.querySelector("title")?.textContent.trim()
+      || el.getAttribute("aria-label")
+      || "";
+    return [block];
+  }
+
+  // ── Audio / Video ──────────────────────────────────────────────
+  // Kein passender Blocktyp. loadAssets() hat den Verlust bereits
+  // vermerkt – hier nur nicht nochmal als "Bedienelement" zählen.
+  if (tag === "audio" || tag === "video") return [];
 
   // ── YouTube-iframe ─────────────────────────────────────────────
   if (tag === "iframe") {
     const src = el.getAttribute("src") || "";
-    if (!src.includes("youtube.com") && !src.includes("youtu.be")) return [];
+    if (!src.includes("youtube.com") && !src.includes("youtu.be")) {
+      noteSkipped(ctx.report, "<iframe> (kein YouTube)");
+      return [];
+    }
     const block = createBlock(BLOCK_TYPES.YOUTUBE);
     block.url   = src;
     block.title = el.getAttribute("title") || "";
     return [block];
   }
 
-  // ── Platzhalter & Navigation überspringen ─────────────────────
-  // (keine importierbaren Inhalte: Bild-/Video-Hinweise, Navigationstext)
-  if (cls.includes("atm-bild") || cls.includes("atm-video") || cls.includes("atm-nav")) {
+  // ── ScriptBase-eigenes Format (atm-*) ──────────────────────────
+  const atmBlocks = collectAtmBlocks(el, ctx);
+  if (atmBlocks) return atmBlocks;
+
+  // ── Fremde Kurs-Formate ────────────────────────────────────────
+  const foreign = collectForeignBlocks(el, ctx);
+  if (foreign) return foreign;
+
+  // ── Container → Kinder rekursiv verarbeiten ────────────────────
+  if (CONTAINER_TAGS.has(tag)) return collectChildBlocks(el, ctx);
+
+  // ── Unbekanntes Block-Element: Inhalt trotzdem retten ──────────
+  const inner = el.innerHTML.trim();
+  if (stripTags(inner)) {
+    const block = createBlock(BLOCK_TYPES.TEXT);
+    block.content = inner;
+    return [block];
+  }
+  noteSkipped(ctx.report, describeEl(el, tag));
+  return [];
+}
+
+/**
+ * Übersetzt ein src-Attribut in etwas, das nach dem Import noch funktioniert.
+ * Paketinterne Pfade werden durch die eingebettete Data-URI ersetzt; ein
+ * Pfad, zu dem keine Datei gefunden wurde, ist wertlos und fällt weg.
+ *
+ * @param {string|null} raw
+ * @param {object} ctx
+ * @returns {string} src oder "" wenn unbrauchbar
+ */
+function resolveImageSrc(raw, ctx) {
+  const src = (raw || "").trim();
+  if (!src) return "";
+  if (/^(data:|https?:|\/\/)/i.test(src)) return src;      // schon eigenständig
+  const embedded = ctx.assets?.images?.[src];
+  if (embedded) return embedded;
+  noteMissingAsset(ctx.report, src);
+  return "";
+}
+
+// ── ScriptBase-Format (atm-*) ────────────────────────────────────────
+
+/**
+ * Erkennt die Klassen aus dem KI-Prompt (importer/prompt-dialog.js).
+ * Gibt null zurück, wenn das Element kein atm-Element ist.
+ * @returns {object[]|null}
+ */
+function collectAtmBlocks(el, ctx) {
+  const classes = classTokens(el);
+  if (!classes.some(c => c.startsWith("atm-"))) return null;
+
+  /** Prüft ein Teilwort, aber nur innerhalb von atm-* Klassen. */
+  const atm = sub => classes.some(c => c.startsWith("atm-") && c.includes(sub));
+
+  // Platzhalter & Navigation überspringen
+  if (atm("bild") || atm("video") || atm("nav")) {
+    noteSkipped(ctx.report, "." + classes.find(c => c.startsWith("atm-")));
     return [];
   }
 
-  // ── Lern-Boxen (class-basiert) ─────────────────────────────────
-  // Reihenfolge beachten: spezifischere Muster vor "tipp"
-  const LERNBOX_MAP = [
-    ["merke",      BLOCK_TYPES.MERKE],
-    ["eselsbr",    BLOCK_TYPES.MERKE],   // atm-eselsbrücke (encoding-sicher)
-    ["klinik",     BLOCK_TYPES.KLINIK],
-    ["tipp",       BLOCK_TYPES.TIPP],
-    ["aufgabe",    BLOCK_TYPES.AUFGABE],
-    ["reflexion",  BLOCK_TYPES.TIPP],    // Reflexions-Box → Tipp
-    ["info",       BLOCK_TYPES.TIPP],    // Info-Box → Tipp
-  ];
-  for (const [pattern, blockType] of LERNBOX_MAP) {
-    if (cls.includes(pattern)) {
-      const block = createBlock(blockType);
-      const inner = el.querySelector(".content, .text, p");
-      block.content = (inner?.innerHTML ?? el.innerHTML).trim();
-      return [block];
-    }
-  }
-
-  // ── MC (1 richtig) — neues Format: atm-quiz ──────────────────
-  if (cls.includes("atm-quiz") && !cls.includes("atm-quiz-multi")) {
-    const question = el.querySelector("p")?.innerHTML.trim() || "";
-    const options  = [...el.querySelectorAll("li")].map(li => li.textContent.trim());
-    const correct  = parseInt(el.getAttribute("data-correct") || "0", 10);
+  // MC (1 richtig) — atm-quiz
+  if (atm("quiz") && !atm("quiz-multi")) {
     const block = createBlock(BLOCK_TYPES.QUIZ);
-    block.question = question;
+    block.question = el.querySelector("p")?.innerHTML.trim() || "";
+    const options  = [...el.querySelectorAll("li")].map(li => li.textContent.trim());
     block.options  = options.length > 0 ? options : ["", "", "", ""];
+    const correct  = parseInt(el.getAttribute("data-correct") || "0", 10);
     block.correct  = isNaN(correct) ? 0 : correct;
     return [block];
   }
 
-  // ── MC (mehrere richtig) — atm-quiz-multi ─────────────────────
-  if (cls.includes("atm-quiz-multi")) {
-    const question    = el.querySelector("p")?.innerHTML.trim() || "";
-    const options     = [...el.querySelectorAll("li")].map(li => li.textContent.trim());
-    const correctAttr = el.getAttribute("data-correct") || "0";
-    const correct     = correctAttr.split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+  // MC (mehrere richtig) — atm-quiz-multi
+  if (atm("quiz-multi")) {
     const block = createBlock(BLOCK_TYPES.QUIZ_MULTI);
-    block.question = question;
+    block.question = el.querySelector("p")?.innerHTML.trim() || "";
+    const options  = [...el.querySelectorAll("li")].map(li => li.textContent.trim());
     block.options  = options.length > 0 ? options : ["", "", "", ""];
+    const correct  = (el.getAttribute("data-correct") || "0")
+      .split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
     block.correct  = correct.length > 0 ? correct : [0];
     return [block];
   }
 
-  // ── Wahr / Falsch — atm-wahr-falsch ──────────────────────────
-  if (cls.includes("atm-wahr-falsch")) {
-    const statement = el.querySelector("p")?.textContent.trim() || el.textContent.trim();
+  // Wahr / Falsch — atm-wahr-falsch
+  if (atm("wahr-falsch")) {
     const block = createBlock(BLOCK_TYPES.TRUE_FALSE);
-    block.statement = statement;
+    block.statement = el.querySelector("p")?.textContent.trim() || el.textContent.trim();
     block.correct   = (el.getAttribute("data-correct") || "wahr").toLowerCase() === "wahr";
     return [block];
   }
 
-  // ── Lückentext — atm-luecke ───────────────────────────────────
-  if (cls.includes("atm-luecke")) {
-    const text   = el.querySelector("p")?.textContent.trim() || "";
+  // Lückentext — atm-luecke
+  if (atm("luecke")) {
+    const block  = createBlock(BLOCK_TYPES.LUECKE);
+    block.text   = el.querySelector("p")?.textContent.trim() || "";
     const blanks = [...el.querySelectorAll("ul li, ol li")].map(li => li.textContent.trim());
-    const block = createBlock(BLOCK_TYPES.LUECKE);
-    block.text   = text;
     block.blanks = blanks.length > 0 ? blanks : [""];
     return [block];
   }
 
-  // ── Zuordnung — atm-zuordnung ─────────────────────────────────
-  if (cls.includes("atm-zuordnung")) {
+  // Zuordnung — atm-zuordnung
+  if (atm("zuordnung")) {
     const pairs = [...el.querySelectorAll("li[data-links]")].map(li => ({
       left:  li.getAttribute("data-links")  || "",
       right: li.getAttribute("data-rechts") || "",
@@ -395,8 +692,35 @@ function collectBlocks(el) {
     return [block];
   }
 
-  // ── MC (1 richtig) — altes Format: atm-frage + atm-mc ─────────
-  if (cls.includes("atm-frage")) {
+  // Lern-Boxen. Reihenfolge beachten: spezifischere Muster vor "tipp".
+  const LERNBOX_MAP = [
+    ["lernziele", BLOCK_TYPES.LERNZIELE],
+    ["eselsbr",   BLOCK_TYPES.ESELSBRUECKE],
+    ["merke",     BLOCK_TYPES.MERKE],
+    ["klinik",    BLOCK_TYPES.KLINIK],
+    ["reflexion", BLOCK_TYPES.REFLEXION],
+    ["aufgabe",   BLOCK_TYPES.AUFGABE],
+    ["info",      BLOCK_TYPES.INFO],
+    ["tipp",      BLOCK_TYPES.TIPP],
+  ];
+  for (const [pattern, blockType] of LERNBOX_MAP) {
+    if (!atm(pattern)) continue;
+    const block = createBlock(blockType);
+    const heading = el.querySelector("h3, h4, h5");
+    if ("title" in block && heading) {
+      block.title = heading.textContent.trim();
+      const clone = el.cloneNode(true);
+      clone.querySelector("h3, h4, h5")?.remove();
+      block.content = clone.innerHTML.trim();
+    } else {
+      const inner = el.querySelector(".content, .text, p");
+      block.content = (inner?.innerHTML ?? el.innerHTML).trim();
+    }
+    return [block];
+  }
+
+  // MC (1 richtig) — altes Format: atm-frage + atm-mc
+  if (atm("frage")) {
     const question = el.querySelector(":scope > p")?.innerHTML.trim() || "";
     const mcDiv    = el.querySelector(".atm-mc");
     if (mcDiv) {
@@ -404,8 +728,7 @@ function collectBlocks(el) {
       const options = labels.map(l => l.textContent.trim());
       const correct = labels.findIndex(label => {
         const fbId = label.getAttribute("for") + "-fb";
-        return mcDiv.querySelector(`#${CSS.escape(fbId)}`)
-                    ?.classList.contains("atm-richtig");
+        return mcDiv.querySelector(`#${CSS.escape(fbId)}`)?.classList.contains("atm-richtig");
       });
       const block = createBlock(BLOCK_TYPES.QUIZ);
       block.question = question;
@@ -421,16 +744,627 @@ function collectBlocks(el) {
     return [];
   }
 
-  // ── Container → Kinder rekursiv verarbeiten ────────────────────
-  if (["div", "section", "article", "main", "header", "aside", "nav"].includes(tag)) {
-    return collectChildBlocks(el);
-  }
-
-  return [];
+  return null; // atm-Klasse, aber kein bekanntes Muster → normal weiterlaufen
 }
 
-function collectChildBlocks(el) {
-  return [...el.children].flatMap(child => collectBlocks(child));
+// ── Fremde Kurs-Formate ──────────────────────────────────────────────
+
+/**
+ * Mappt verbreitete Muster aus selbstgebauten Kurs-HTMLs auf Blöcke.
+ * Gibt null zurück, wenn kein Muster greift.
+ * @returns {object[]|null}
+ */
+function collectForeignBlocks(el, ctx) {
+  const classes = classTokens(el);
+  const has = name => classes.includes(name);
+
+  // ── Eigener SCORM-Export (exporter/block-to-html.js) ───────────
+  if (has("sb-quiz")) {
+    const block = scormExportToBlock(el);
+    if (block) return [block];
+  }
+
+  // ── Einzelfrage: .q-item[data-correct] mit .q-text / .q-option ──
+  if (has("q-item") || (el.hasAttribute("data-correct") && el.querySelector(".q-option"))) {
+    const question = el.querySelector(".q-text, .question, .q-title")?.innerHTML.trim() || "";
+    const options  = [...el.querySelectorAll(".q-option, .option, .answer")]
+      .map(o => o.textContent.trim())
+      .filter(Boolean);
+    if (!question && options.length === 0) return null;
+
+    const raw = (el.getAttribute("data-correct") || "0").trim();
+    const idx = raw.split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+
+    if (idx.length > 1) {
+      const block = createBlock(BLOCK_TYPES.QUIZ_MULTI);
+      block.question = question;
+      block.options  = options.length > 0 ? options : ["", "", "", ""];
+      block.correct  = idx;
+      return [block];
+    }
+    const block = createBlock(BLOCK_TYPES.QUIZ);
+    block.question = question;
+    block.options  = options.length > 0 ? options : ["", "", "", ""];
+    block.correct  = idx[0] ?? 0;
+    return [block];
+  }
+
+  // ── Hinweis-Box: .box mit optionalem .box-title ────────────────
+  if (has("box") || has("callout") || has("hinweis")) {
+    const title = el.querySelector(".box-title, .callout-title, .title")?.textContent.trim() || "";
+    const clone = el.cloneNode(true);
+    clone.querySelector(".box-title, .callout-title, .title")?.remove();
+    const content = clone.innerHTML.trim();
+    if (!title && !stripTags(content)) return [];
+
+    const block = createBlock(boxVariantToType(classes));
+    if ("title" in block) {
+      block.title   = title;
+      block.content = content;
+    } else {
+      block.content = title ? `<strong>${escapeHtml(title)}</strong><br>${content}` : content;
+    }
+    return [block];
+  }
+
+  // ── Akkordeon-Karte: .dis-card / .accordion ────────────────────
+  if (has("dis-card") || has("accordion-item")) {
+    const out  = [];
+    const head = el.querySelector(".dis-head, .accordion-head, .accordion-header");
+    const icon = head?.querySelector(".dis-icon")?.textContent.trim() || "";
+    const hEl  = head?.querySelector("h2, h3, h4, h5");
+    if (hEl) {
+      const block = createBlock(BLOCK_TYPES.HEADING);
+      block.content = (icon ? icon + " " : "") + hEl.textContent.trim();
+      block.level   = 3;
+      out.push(block);
+    }
+    const tagLine = head?.querySelector(".tag-line, .subtitle")?.textContent.trim();
+    if (tagLine) {
+      const block = createBlock(BLOCK_TYPES.TEXT);
+      block.content = `<em>${escapeHtml(tagLine)}</em>`;
+      out.push(block);
+    }
+    const body = el.querySelector(".dis-body-inner, .dis-body, .accordion-body");
+    if (body) out.push(...collectChildBlocks(body, ctx));
+    return out;
+  }
+
+  // ── Attribut-Karte: .attr mit .attr-label ──────────────────────
+  if (has("attr") && el.querySelector(".attr-label")) {
+    const label = el.querySelector(".attr-label").textContent.trim();
+    const clone = el.cloneNode(true);
+    clone.querySelector(".attr-label").remove();
+    const value = clone.innerHTML.trim();
+    if (!stripTags(value)) return [];
+    const block = createBlock(BLOCK_TYPES.TEXT);
+    block.content = `<strong>${escapeHtml(label)}:</strong> ${value}`;
+    return [block];
+  }
+
+  // ── Ressourcen-Kacheln: .res-row voller .res-card-Links ────────
+  if (has("res-row") || has("link-row") || has("resource-row")) {
+    const cards = [...el.querySelectorAll(".res-card, .link-card, a[href]")];
+    const items = cards.map(card => {
+      const href  = card.getAttribute("href") || "";
+      const icon  = card.querySelector(".res-icon")?.textContent.trim() || "";
+      const title = card.querySelector(".res-title, .title")?.textContent.trim()
+        || card.textContent.trim();
+      const sub   = card.querySelector(".res-sub, .subtitle")?.textContent.trim() || "";
+      const label = href
+        ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(title)}</a>`
+        : escapeHtml(title);
+      return [icon, label].filter(Boolean).join(" ") + (sub ? ` – ${escapeHtml(sub)}` : "");
+    }).filter(s => stripTags(s));
+    if (items.length === 0) return [];
+    const block = createBlock(BLOCK_TYPES.LIST);
+    block.items   = items;
+    block.ordered = false;
+    return [block];
+  }
+
+  // ── Beschreibungspanel eines Klick-Diagramms ───────────────────
+  // Der sichtbare Text ist nur ein Platzhalter; die echten Inhalte liegen
+  // im <script>. Wir holen sie dort heraus, sonst gehen sie komplett verloren.
+  if (has("diagram-info") || has("hotspot-info")) {
+    const entries = extractDiagramData(ctx.script);
+    if (entries.length === 0) {
+      noteSkipped(ctx.report, ".diagram-info (nur Platzhalter)");
+      return [];
+    }
+    const block = createBlock(BLOCK_TYPES.LIST);
+    block.items = entries.map(e =>
+      `<strong>${escapeHtml(e.title)}</strong> – ${escapeHtml(e.text)}`
+    );
+    block.ordered = false;
+    return [block];
+  }
+
+  return null;
+}
+
+/**
+ * Interaktions-Blöcke aus ScriptBases eigenem SCORM-Export zurücklesen.
+ * Der Exporter schreibt .sb-quiz mit data-type; ohne diese Umkehrung könnte
+ * ScriptBase seine eigenen Pakete nicht wieder öffnen.
+ *
+ * @param {Element} el  Element mit Klasse sb-quiz
+ * @returns {object|null}
+ */
+function scormExportToBlock(el) {
+  const kind     = el.getAttribute("data-type") || "quiz";
+  const raw      = (el.getAttribute("data-correct") || "").trim();
+  const question = el.querySelector(".sb-q")?.innerHTML.trim() || "";
+  const options  = [...el.querySelectorAll(".sb-opt")].map(o => o.textContent.trim());
+
+  switch (kind) {
+    case "quiz": {
+      const block = createBlock(BLOCK_TYPES.QUIZ);
+      block.question = question;
+      block.options  = options.length > 0 ? options : ["", "", "", ""];
+      const i = parseInt(raw, 10);
+      block.correct  = isNaN(i) ? 0 : i;
+      return block;
+    }
+    case "quiz_multi": {
+      const block = createBlock(BLOCK_TYPES.QUIZ_MULTI);
+      block.question = question;
+      block.options  = options.length > 0 ? options : ["", "", "", ""];
+      const idx = raw.split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+      block.correct  = idx.length > 0 ? idx : [0];
+      return block;
+    }
+    case "true_false": {
+      const block = createBlock(BLOCK_TYPES.TRUE_FALSE);
+      block.statement = stripTags(question);
+      block.correct   = raw !== "false";
+      return block;
+    }
+    case "luecke": {
+      // Der Export hat jedes ___ durch ein <select> ersetzt – zurückdrehen
+      const q = el.querySelector(".sb-q");
+      if (!q) return null;
+      const clone = q.cloneNode(true);
+      clone.querySelectorAll("select.sb-blank, select")
+        .forEach(s => s.replaceWith(clone.ownerDocument.createTextNode("___")));
+      const block = createBlock(BLOCK_TYPES.LUECKE);
+      block.text  = clone.textContent.replace(/\s+/g, " ").trim();
+      let blanks = [];
+      try { blanks = JSON.parse(el.getAttribute("data-answers") || "[]"); } catch { /* egal */ }
+      block.blanks = Array.isArray(blanks) && blanks.length > 0 ? blanks : [""];
+      return block;
+    }
+    case "zuordnung": {
+      const pairs = [...el.querySelectorAll("table tr")].map(tr => {
+        const sel = tr.querySelector("select[data-correct]");
+        const cells = [...tr.querySelectorAll("td, th")];
+        const left  = cells.find(c => !c.querySelector("select"))?.textContent.trim() || "";
+        const right = sel?.getAttribute("data-correct")?.trim() || "";
+        return left && right ? { left, right } : null;
+      }).filter(Boolean);
+      if (pairs.length === 0) return null;
+      const block = createBlock(BLOCK_TYPES.ZUORDNUNG);
+      block.pairs = pairs;
+      return block;
+    }
+    case "hotspot": {
+      const img = el.querySelector("img");
+      if (!img) return null;
+      const block = createBlock(BLOCK_TYPES.HOTSPOT);
+      block.question = question;
+      block.src      = img.getAttribute("src") || "";
+      block.correct  = raw || null;
+      block.hotspots = [...el.querySelectorAll(".sb-hs-dot")].map(dot => {
+        const style = dot.getAttribute("style") || "";
+        return {
+          id:    dot.getAttribute("data-id") || uidFallback(),
+          x:     parseFloat(style.match(/left\s*:\s*([\d.]+)%/)?.[1] ?? "50"),
+          y:     parseFloat(style.match(/top\s*:\s*([\d.]+)%/)?.[1] ?? "50"),
+          r:     16,
+          label: dot.getAttribute("title") || "",
+        };
+      });
+      const w = el.querySelector(".sb-hs-wrap")?.getAttribute("style")?.match(/width\s*:\s*([\d.]+)%/);
+      if (w) block.width = Math.round(parseFloat(w[1]));
+      return block;
+    }
+    default:
+      return null;
+  }
+}
+
+function uidFallback() {
+  return "hs-" + Math.random().toString(36).slice(2, 9);
+}
+
+/** .box info / bridge / warn / ok → passender ScriptBase-Block. */
+function boxVariantToType(classes) {
+  if (classes.includes("warn") || classes.includes("warning")) return BLOCK_TYPES.MERKE;
+  if (classes.includes("ok")   || classes.includes("success")) return BLOCK_TYPES.TIPP;
+  if (classes.includes("klinik") || classes.includes("clinic")) return BLOCK_TYPES.KLINIK;
+  if (classes.includes("tipp") || classes.includes("tip"))      return BLOCK_TYPES.TIPP;
+  return BLOCK_TYPES.INFO;   // info, bridge und alles Übrige
+}
+
+/** Tabelle, in der jede Zeile ein <select data-correct> enthält. */
+function isMatchTable(el) {
+  return classTokens(el).includes("match-table")
+    || el.querySelector("select[data-correct]") !== null;
+}
+
+/**
+ * Zuordnungs-Tabelle → ZUORDNUNG-Block.
+ * Die Antwort-Labels stehen oft nur im <script>; data-correct hält nur den Key.
+ */
+function matchTableToZuordnung(el, ctx) {
+  const labels = extractSelectOptionLabels(ctx.script);
+  const pairs = [...el.querySelectorAll("tr")].map(tr => {
+    const sel = tr.querySelector("select[data-correct]");
+    if (!sel) return null;
+    const key = (sel.getAttribute("data-correct") || "").trim();
+    // Linke Spalte: die erste Zelle ohne Auswahlfeld
+    const labelCell = tr.querySelector(".match-strom")
+      || [...tr.querySelectorAll("td, th")].find(c => !c.querySelector("select"));
+    const left  = labelCell?.textContent.trim() || "";
+    const right = labels[key] || key;
+    return left && right ? { left, right } : null;
+  }).filter(Boolean);
+
+  if (pairs.length === 0) return null;
+  const block = createBlock(BLOCK_TYPES.ZUORDNUNG);
+  block.pairs = pairs;
+  return block;
+}
+
+// ── Daten aus <script> retten ────────────────────────────────────────
+
+function extractScriptText(doc) {
+  return [...doc.querySelectorAll("script")]
+    .map(s => s.textContent || "")
+    .join("\n");
+}
+
+/**
+ * Sucht Objekte der Form  key: { title: '…', text: '…' }
+ * (typisch für Klick-Diagramme mit Beschreibungspanel).
+ * @returns {Array<{title: string, text: string}>}
+ */
+function extractDiagramData(script) {
+  const out = [];
+  const re = /['"]?[\w-]+['"]?\s*:\s*\{\s*title\s*:\s*(['"])(.*?)\1\s*,\s*text\s*:\s*(['"])(.*?)\3/gs;
+  let m;
+  while ((m = re.exec(script))) out.push({ title: m[2], text: m[4] });
+  return out;
+}
+
+/**
+ * Sucht Options-Listen der Form  { v: 'key', t: 'Label' }  bzw.
+ * { value: 'key', text: 'Label' } und liefert eine key→Label-Map.
+ * @returns {Record<string, string>}
+ */
+function extractSelectOptionLabels(script) {
+  const map = {};
+  const re = /\{\s*(?:v|value)\s*:\s*(['"])(.*?)\1\s*,\s*(?:t|text|label)\s*:\s*(['"])(.*?)\3\s*\}/gs;
+  let m;
+  while ((m = re.exec(script))) map[m[2]] = m[4];
+  return map;
+}
+
+// ── Inline-SVG → eigenständiges Bild ─────────────────────────────────
+
+/**
+ * Sammelt :root-Variablen und flache Regeln aus allen <style>-Blöcken.
+ * @returns {{ vars: Record<string,string>, rules: Array<{sel:string, body:string}> }}
+ */
+function extractCssContext(doc, externalCss = "") {
+  const vars  = {};
+  const rules = [];
+
+  // Externes CSS zuerst, danach die <style>-Blöcke des Dokuments –
+  // spätere Regeln überschreiben frühere, wie im Browser.
+  const sources = [externalCss, ...[...doc.querySelectorAll("style")].map(el => el.textContent || "")];
+
+  sources.forEach(text => {
+    if (!text) return;
+
+    let m;
+    const rootRe = /:root\s*\{([^}]*)\}/g;
+    while ((m = rootRe.exec(text))) {
+      const decls = m[1];
+      const varRe = /(--[\w-]+)\s*:\s*([^;]+)/g;
+      let v;
+      while ((v = varRe.exec(decls))) vars[v[1]] = v[2].trim();
+    }
+
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    while ((m = ruleRe.exec(text))) {
+      const sel = m[1].trim();
+      if (!sel || sel.startsWith("@") || sel.startsWith(":root")) continue;
+      rules.push({ sel, body: m[2].trim() });
+    }
+  });
+  return { vars, rules };
+}
+
+/**
+ * Serialisiert ein <svg> samt der auf es zutreffenden CSS-Regeln zu einer
+ * Data-URI. Ohne das eingebettete CSS verlieren Beschriftungen Farbe und
+ * Schriftgröße, weil die Regeln im <style> des Dokuments stehen.
+ *
+ * @param {SVGElement} svgEl
+ * @param {object} css
+ * @returns {string} data:image/svg+xml,…
+ */
+function svgToDataUri(svgEl, css) {
+  if (!svgEl) return "";
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute("xmlns", SVG_NS);
+
+  // Feste Maße aus der viewBox ableiten, damit das Bild eine Größe hat
+  const vb = clone.getAttribute("viewBox");
+  if (vb && (!clone.getAttribute("width") || !clone.getAttribute("height"))) {
+    const [, , w, h] = vb.split(/[\s,]+/).map(Number);
+    if (w > 0 && h > 0) {
+      clone.setAttribute("width",  String(w));
+      clone.setAttribute("height", String(h));
+    }
+  }
+
+  const scoped = buildScopedCss(clone, css);
+  if (scoped) {
+    const styleEl = document.createElementNS(SVG_NS, "style");
+    styleEl.textContent = scoped;
+    clone.insertBefore(styleEl, clone.firstChild);
+  }
+
+  try {
+    const xml = new XMLSerializer().serializeToString(clone);
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+  } catch (err) {
+    console.warn("Importer: SVG konnte nicht serialisiert werden.", err);
+    return "";
+  }
+}
+
+/** Regeln heraussuchen, deren Klassen im SVG tatsächlich vorkommen. */
+function buildScopedCss(svgEl, css) {
+  const used = new Set();
+  svgEl.querySelectorAll("*").forEach(node => {
+    classTokens(node).forEach(c => used.add("." + c));
+  });
+
+  const out = [];
+
+  // Schrift von <body> übernehmen. Im Originaldokument erben SVG-Texte sie
+  // vom Seitenrumpf; als eigenständiges Bild fiele die Schrift sonst auf den
+  // SVG-Standard (Serife) zurück.
+  const font = inheritedFontFamily(css);
+  if (font) out.push(`svg{font-family:${font};}`);
+
+  if (used.size === 0) return out.join("\n");
+
+  for (const { sel, body } of css.rules) {
+    if (/:hover|:focus|:active|::/.test(sel)) continue;
+    const parts = sel.split(",")
+      .map(s => s.trim())
+      .filter(s => {
+        const tokens = s.match(/\.[\w-]+/g);
+        return tokens && tokens.every(tk => used.has(tk.toLowerCase()));
+      });
+    if (parts.length === 0) continue;
+    const decls = resolveCssVars(body, css.vars).replace(/transition\s*:[^;]*;?/g, "");
+    if (decls.trim()) out.push(`${parts.join(",")}{${decls}}`);
+  }
+  return out.join("\n");
+}
+
+/** font-family aus den html/body/:root-Regeln des Quelldokuments. */
+function inheritedFontFamily(css) {
+  for (const { sel, body } of css.rules) {
+    if (!/^(html|body|\*|html\s*,\s*body|body\s*,\s*html)$/i.test(sel.trim())) continue;
+    const m = body.match(/(?:^|;)\s*font-family\s*:\s*([^;]+)/i);
+    if (m) return resolveCssVars(m[1], css.vars).trim();
+  }
+  return "";
+}
+
+/** var(--x) bzw. var(--x, fallback) durch den Wert aus :root ersetzen. */
+function resolveCssVars(decls, vars, depth = 0) {
+  if (depth > 4 || !decls.includes("var(")) return decls;
+  const replaced = decls.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^)]*))?\)/g,
+    (_, name, fallback) => vars[name] ?? fallback ?? "");
+  return resolveCssVars(replaced, vars, depth + 1);
+}
+
+// ── Element-Klassifikation ───────────────────────────────────────────
+
+const CONTAINER_TAGS = new Set([
+  "div", "section", "article", "main", "header", "aside", "nav",
+  "figure", "form", "fieldset", "details", "blockquote", "dl", "tbody",
+]);
+
+const INLINE_TAGS = new Set([
+  "a", "span", "strong", "b", "em", "i", "u", "s", "del", "ins", "mark",
+  "small", "sub", "sup", "code", "kbd", "samp", "var", "abbr", "cite",
+  "dfn", "q", "time", "br", "wbr", "big", "tt", "font", "label",
+]);
+
+/** Reine Bedien-Elemente, die in einem Kurs-Export nichts zu suchen haben. */
+const CHROME_TAGS    = new Set(["nav", "footer", "script", "style", "noscript",
+                                "select", "option", "button", "input", "textarea"]);
+const CHROME_CLASSES = new Set([
+  "nav-bar", "nav-inner", "navbar", "progress-track", "progress-fill",
+  "progress-label", "score-float", "ue-overview", "ue-list", "ue-check",
+  "ue-num", "q-feedback", "placeholder", "chevron", "quiz-badge",
+  "match-result", "match-select", "breadcrumb", "toc", "skip-link",
+  // Seitenchrome aus ScriptBases eigenem Export (exporter/page-chrome.js).
+  // Diese Elemente werden beim Export neu erzeugt und dürfen beim
+  // Wiedereinlesen nicht als Kursinhalt auftauchen.
+  "cf-hero", "cf-hero-inner", "cf-hero-label", "cf-hero-eyebrow",
+  "cf-hero-title", "cf-hero-lead", "cf-hero-meta", "cf-chip",
+  "cf-progress", "cf-progress-inner", "cf-progress-track",
+  "cf-progress-fill", "cf-progress-label",
+  "cf-toc", "cf-toc-title", "cf-toc-hint", "cf-toc-list", "cf-toc-item",
+  "cf-toc-num", "cf-toc-check",
+  "cf-chapter-head", "cf-badge", "cf-chapter-time", "cf-chapter-title",
+  "cf-score", "cf-score-label", "cf-nav", "cf-nav-btn", "cf-nav-progress",
+]);
+
+function isChrome(el, tag) {
+  if (CHROME_TAGS.has(tag)) return true;
+  const classes = classTokens(el);
+  if (classes.some(c => CHROME_CLASSES.has(c))) return true;
+  return el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true";
+}
+
+/**
+ * Klassen-Tokens eines Elements, kleingeschrieben.
+ * Nutzt getAttribute, weil el.className bei SVG-Elementen ein
+ * SVGAnimatedString ist und kein String.
+ * @returns {string[]}
+ */
+function classTokens(el) {
+  const raw = el.getAttribute?.("class") ?? "";
+  return String(raw).toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function isInline(node) {
+  return INLINE_TAGS.has(node.tagName.toLowerCase());
+}
+
+function hasBlockChildren(node) {
+  return [...node.children].some(child => {
+    const tag = child.tagName.toLowerCase();
+    return !INLINE_TAGS.has(tag);
+  });
+}
+
+/** Kleine SVGs ohne viewBox-Inhalt sind Icons (Chevrons, Pfeile) – kein Bild. */
+function isIconSvg(el) {
+  const w = parseFloat(el.getAttribute("width")  || "0");
+  const h = parseFloat(el.getAttribute("height") || "0");
+  if (w > 0 && h > 0 && w <= 32 && h <= 32) return true;
+  return el.querySelectorAll("*").length <= 2 && !el.querySelector("text");
+}
+
+function describeEl(el, tag) {
+  const cls = classTokens(el)[0];
+  return cls ? `<${tag}> .${cls}` : `<${tag}>`;
+}
+
+// ── String-Helfer ────────────────────────────────────────────────────
+
+function formatKB(bytes) {
+  if (bytes < 1048576) return Math.round(bytes / 1024) + " KB";
+  return (bytes / 1048576).toFixed(1) + " MB";
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** Sichtbarer Text eines HTML-Fragments – leer heißt "nichts zu retten". */
+function stripTags(html) {
+  return String(html).replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+}
+
+// ── Import-Report ────────────────────────────────────────────────────
+
+function newReport() {
+  return {
+    byType: {},
+    skipped: {},        // bewusst verworfenes Chrome
+    missing: [],        // im ZIP nicht gefundene HTML-Seiten
+    missingAssets: {},  // referenziert, aber nicht im Paket
+    lostMedia: {},      // Audio/Video – kein passender Blocktyp
+    assetBytes: 0,      // Umfang der eingebetteten Bilder
+  };
+}
+
+/** Bild referenziert, aber nicht auffindbar oder kein bekanntes Format. */
+function noteMissingAsset(report, src) {
+  if (!report) return;
+  report.missingAssets[src] = (report.missingAssets[src] || 0) + 1;
+}
+
+/** Medien-Inhalt, für den ScriptBase keinen Blocktyp hat. */
+function noteLostMedia(report, src) {
+  if (!report) return;
+  report.lostMedia[src] = (report.lostMedia[src] || 0) + 1;
+}
+
+function countBlock(report, type) {
+  if (!report) return;
+  report.byType[type] = (report.byType[type] || 0) + 1;
+}
+
+function noteSkipped(report, label) {
+  if (!report) return;
+  report.skipped[label] = (report.skipped[label] || 0) + 1;
+}
+
+/**
+ * Fasst zusammen, was der Import erzeugt und was er verworfen hat.
+ * Früher lief beides stumm – fehlende Inhalte fielen erst beim Lesen auf.
+ */
+function finishReport(report, course) {
+  const total = Object.values(report.byType).reduce((a, b) => a + b, 0);
+
+  console.groupCollapsed(`ScriptBase-Import: ${course.chapters.length} Kapitel, ${total} Blöcke`);
+  console.table(report.byType);
+  if (Object.keys(report.skipped).length) {
+    console.info("Bewusst übersprungen (Navigation, Icons, Bedienelemente):");
+    console.table(report.skipped);
+  }
+  if (Object.keys(report.missingAssets).length) {
+    console.warn("Bilder referenziert, aber nicht im Paket gefunden:");
+    console.table(report.missingAssets);
+  }
+  if (Object.keys(report.lostMedia).length) {
+    console.warn("Medien ohne passenden Blocktyp – nicht übernommen:");
+    console.table(report.lostMedia);
+  }
+  if (report.missing.length) {
+    console.warn("Im ZIP nicht gefunden:", report.missing);
+  }
+  if (report.assetBytes > 0) {
+    console.info(`Eingebettete Bilder: ${(report.assetBytes / 1024).toFixed(0)} KB`);
+  }
+  console.groupEnd();
+
+  showImportReport(course.chapters.length, total, report);
+}
+
+/** Kurze, selbst verschwindende Einblendung unten rechts. */
+function showImportReport(chapters, blocks, report) {
+  document.getElementById("import-report")?.remove();
+
+  const skippedCount = Object.values(report.skipped).reduce((a, b) => a + b, 0);
+  const lostCount    = Object.keys(report.missingAssets).length
+                     + Object.keys(report.lostMedia).length;
+  const el = document.createElement("div");
+  el.id = "import-report";
+  el.className = "import-report";
+  el.setAttribute("role", "status");
+  el.innerHTML = `
+    <strong>${escapeHtml(t('importer.report_title'))}</strong>
+    <span>${escapeHtml(t('importer.report_body', { chapters, blocks }))}</span>
+    ${report.assetBytes ? `<span class="import-report-sub">${escapeHtml(t('importer.report_assets', { size: formatKB(report.assetBytes) }))}</span>` : ""}
+    ${lostCount ? `<span class="import-report-warn">${escapeHtml(t('importer.report_lost', { count: lostCount }))}</span>` : ""}
+    ${skippedCount ? `<span class="import-report-sub">${escapeHtml(t('importer.report_skipped', { count: skippedCount }))}</span>` : ""}
+  `;
+  document.body.appendChild(el);
+
+  const close = () => {
+    el.classList.add("import-report--closing");
+    el.addEventListener("animationend", () => el.remove(), { once: true });
+  };
+  el.addEventListener("click", close);
+  setTimeout(close, 8000);
 }
 
 // ── JSZip laden ──────────────────────────────────────────────────────

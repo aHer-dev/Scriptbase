@@ -24,6 +24,15 @@ let activeChapterId = null;       // welches Kapitel ist gerade im Editor offen?
 let mode = localStorage.getItem('mode') || 'light';
 const modeListeners = new Set();
 
+// Ergebnis der letzten Speicherung – siehe persist() / getSaveState()
+let saveState = {
+  ok: true,
+  lastSavedAt: null,
+  error: null,
+  quotaExceeded: false,
+  bytes: 0,
+};
+
 // ── Undo / Redo ─────────────────────────────────────────────────
 const MAX_HISTORY = 50;
 const undoStack = [];  // JSON-Snapshots vor jedem update()
@@ -141,6 +150,7 @@ export function reset() {
   course = null;
   activeChapterId = null;
   try { localStorage.removeItem(APP.storageKey); } catch (e) { /* ignore */ }
+  setSaveState(true, null, 0);
   emit();
 }
 
@@ -185,20 +195,70 @@ function emit() {
 
 // ── Persistenz ──────────────────────────────────────────────────
 
+/**
+ * Schreibt den Kurs nach localStorage und hält fest, ob das geklappt hat.
+ *
+ * Wichtig: Der Rückgabewert und saveState sind die EINZIGE verlässliche
+ * Auskunft darüber, ob gespeichert wurde. course.updatedAt sagt nur, wann
+ * zuletzt geändert wurde – wer daraus "gespeichert" ableitet, behauptet
+ * bei vollem Speicher etwas Falsches.
+ *
+ * @returns {boolean} true wenn geschrieben wurde
+ */
 function persist() {
-  if (!APP.autosave) return;
-  if (!course) return;
+  if (!APP.autosave) return false;
+  if (!course) return false;
+
+  let payload;
   try {
-    const payload = {
+    payload = JSON.stringify({
       schemaVersion: APP.schemaVersion,
       activeChapterId,
       course,
-    };
-    localStorage.setItem(APP.storageKey, JSON.stringify(payload));
+    });
   } catch (e) {
-    console.error('Speichern fehlgeschlagen:', e);
-    // TODO: Bei QuotaExceededError den Nutzer warnen
+    setSaveState(false, e, 0);
+    console.error('Kurs konnte nicht serialisiert werden:', e);
+    return false;
   }
+
+  try {
+    localStorage.setItem(APP.storageKey, payload);
+    setSaveState(true, null, payload.length);
+    return true;
+  } catch (e) {
+    setSaveState(false, e, payload.length);
+    console.error('Speichern fehlgeschlagen:', e);
+    return false;
+  }
+}
+
+function setSaveState(ok, error, size) {
+  saveState = {
+    ok,
+    lastSavedAt: ok ? new Date().toISOString() : saveState.lastSavedAt,
+    error:       ok ? null : error,
+    quotaExceeded: !ok && isQuotaError(error),
+    bytes:       size,
+  };
+}
+
+/** localStorage meldet volle Quota je nach Browser unterschiedlich. */
+function isQuotaError(e) {
+  if (!e) return false;
+  return e.name === 'QuotaExceededError'
+    || e.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    || e.code === 22
+    || e.code === 1014;
+}
+
+/**
+ * Zustand der letzten Speicherung.
+ * @returns {{ok: boolean, lastSavedAt: string|null, error: Error|null,
+ *            quotaExceeded: boolean, bytes: number}}
+ */
+export function getSaveState() {
+  return { ...saveState };
 }
 
 /**

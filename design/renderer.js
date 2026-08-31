@@ -140,15 +140,16 @@ iframe { max-width: 100%; }
 .atm-quiz    { border-color: var(--cf-quiz);     background: var(--cf-quiz-bg); }
 .atm-aufgabe { border-color: var(--cf-aufgabe, var(--cf-tipp)); background: var(--cf-aufgabe-bg, var(--cf-tipp-bg)); }
 
-.atm-merke strong, .atm-eselsbruecke strong, .atm-tipp strong,
-.atm-quiz strong, .atm-aufgabe strong {
+.atm-merke    > strong:first-child, .atm-eselsbruecke > strong:first-child,
+.atm-tipp     > strong:first-child, .atm-quiz         > strong:first-child,
+.atm-aufgabe  > strong:first-child {
   display: block;
   margin-bottom: 6px;
   font-weight: 700;
 }
 
 /* Klinik: Titel-Überschrift aus der Referenz */
-.atm-klinik strong, .atm-klinik h4 {
+.atm-klinik > strong:first-child, .atm-klinik > h4:first-child {
   display: block;
   margin: 0 0 8px;
   font-size: 0.9em;
@@ -166,7 +167,7 @@ iframe { max-width: 100%; }
   border-radius: 4px;
   margin: 18px 0;
 }
-.atm-info strong, .atm-info h4 {
+.atm-info > strong:first-child, .atm-info > h4:first-child {
   display: block;
   color: #2c5a8a;
   margin: 0 0 8px;
@@ -184,7 +185,7 @@ iframe { max-width: 100%; }
   border-radius: 4px;
   margin: 20px 0;
 }
-.atm-lernziele strong {
+.atm-lernziele > strong:first-child {
   display: block;
   color: #2c7a5b;
   font-weight: 700;
@@ -202,7 +203,7 @@ iframe { max-width: 100%; }
   border-radius: 4px;
   margin: 18px 0;
 }
-.atm-eselsbruecke strong { color: #8a6a0a; }
+.atm-eselsbruecke > strong:first-child { color: #8a6a0a; }
 
 /* Reflexion (blau) */
 .atm-reflexion {
@@ -212,7 +213,7 @@ iframe { max-width: 100%; }
   border-radius: 4px;
   margin: 18px 0;
 }
-.atm-reflexion strong {
+.atm-reflexion > strong:first-child {
   display: block;
   color: #2c5a8a;
   font-weight: 700;
@@ -338,6 +339,142 @@ select.sb-blank { padding: 4px 8px; cursor: pointer; min-width: 120px; }
 .cf-nav-btn { color: var(--cf-nav-text); text-decoration: none; padding: 6px 16px; border-radius: 6px; background: rgba(255,255,255,0.12); transition: background 0.15s; }
 .cf-nav-btn:hover { background: rgba(255,255,255,0.22); }
 .cf-nav-progress { font-size: 13px; opacity: 0.8; }
+.cf-nav--foot { margin-top: 48px; border-radius: 10px; }
+
+/* ── Deckblatt ───────────────────────────────────────────────────── */
+.cf-hero {
+  /* Zwei Ebenen: Theme-Farbe unten, Licht/Schatten-Verlauf darüber.
+     So entsteht Tiefe, ohne eine zweite Farbe im Theme zu brauchen. */
+  background: linear-gradient(140deg, rgba(255,255,255,0.16) 0%,
+                                      rgba(255,255,255,0) 42%,
+                                      rgba(0,0,0,0.42) 100%),
+              var(--cf-nav-bg);
+  color: var(--cf-nav-text);
+  padding: 52px 0 40px;
+  border-radius: 0 0 20px 20px;
+  position: relative;
+  overflow: hidden;
+}
+/* Zwei dezente Ringe als Tiefenwirkung */
+.cf-hero::before, .cf-hero::after {
+  content: ''; position: absolute; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.10); pointer-events: none;
+}
+.cf-hero::before { right: -70px; top: -90px;    width: 280px; height: 280px; }
+.cf-hero::after  { right: 60px;  bottom: -110px; width: 200px; height: 200px; }
+
+.cf-hero-inner { max-width: var(--cf-max-width); margin: 0 auto; padding: 0 32px; position: relative; z-index: 1; }
+
+.cf-hero-label {
+  display: inline-block; margin-bottom: 18px; padding: 5px 13px;
+  border-radius: 99px; background: rgba(255,255,255,0.14);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+}
+.cf-hero-eyebrow { margin: 0 0 6px; font-size: 12.5px; letter-spacing: 0.08em;
+  text-transform: uppercase; opacity: 0.72; }
+.cf-hero-title {
+  margin: 0 0 14px; color: inherit; font-weight: 600;
+  font-size: clamp(26px, 4.2vw, 40px); line-height: 1.18;
+}
+.cf-hero-lead { margin: 0; max-width: 620px; font-size: 1.02em; opacity: 0.85; }
+
+.cf-hero-meta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.cf-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 99px;
+  background: rgba(255,255,255,0.11); border: 1px solid rgba(255,255,255,0.17);
+  font-size: 12.5px;
+}
+
+/* ── Fortschrittsleiste ──────────────────────────────────────────── */
+.cf-progress {
+  position: sticky; top: 0; z-index: 50;
+  background: var(--cf-bg); border-bottom: 1px solid rgba(0,0,0,0.10);
+  padding: 10px 0;
+}
+.cf-progress-inner {
+  max-width: var(--cf-max-width); margin: 0 auto; padding: 0 32px;
+  display: flex; align-items: center; gap: 16px;
+}
+.cf-progress-track {
+  flex: 1; height: 7px; border-radius: 99px; overflow: hidden;
+  background: rgba(0,0,0,0.10);
+}
+.cf-progress-fill {
+  height: 100%; width: 0%; border-radius: 99px;
+  background: var(--cf-primary); transition: width 0.4s ease;
+}
+.cf-progress-label {
+  font-size: 12px; white-space: nowrap; opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Ablaufübersicht ─────────────────────────────────────────────── */
+.cf-toc {
+  margin: 24px 0 32px; padding: 22px 24px;
+  background: rgba(0,0,0,0.02); border: 1px solid rgba(0,0,0,0.09);
+  border-radius: 10px;
+}
+.cf-toc--compact { margin: 16px 0 24px; padding: 12px 14px; }
+.cf-toc-title { margin: 0 0 4px; font-size: 1.15em; }
+.cf-toc-hint  { margin: 0 0 14px; font-size: 0.85em; opacity: 0.6; }
+.cf-toc-list  { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+@media (min-width: 640px) { .cf-toc-list { grid-template-columns: 1fr 1fr; } }
+
+.cf-toc-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px;
+  color: var(--cf-text); text-decoration: none; font-size: 0.9em;
+  transition: background 0.15s ease;
+}
+.cf-toc-item:hover { background: rgba(0,0,0,0.05); }
+.cf-toc-item--current { background: rgba(0,0,0,0.06); font-weight: 600; }
+.cf-toc-num {
+  flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--cf-primary); color: #fff; font-size: 11px; font-weight: 700;
+}
+.cf-toc-text  { flex: 1; }
+.cf-toc-check { margin-left: auto; opacity: 0.25; font-size: 15px; }
+.cf-toc-item--done .cf-toc-check { opacity: 1; color: var(--cf-tipp, var(--cf-primary)); }
+
+/* ── Kapitel-Badge ───────────────────────────────────────────────── */
+.cf-chapter-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.cf-badge {
+  padding: 5px 12px; border-radius: 99px;
+  background: var(--cf-primary); color: #fff;
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em;
+}
+.cf-chapter-time {
+  padding: 5px 12px; border-radius: 99px;
+  background: rgba(0,0,0,0.05); font-size: 12px; opacity: 0.75;
+}
+.cf-chapter-title { margin: 8px 0 16px; }
+
+/* ── Punktestand ─────────────────────────────────────────────────── */
+.cf-score {
+  position: fixed; right: 20px; bottom: 20px; z-index: 60;
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 18px; border-radius: 99px;
+  background: var(--cf-primary); color: #fff;
+  font-size: 13.5px; box-shadow: 0 4px 18px rgba(0,0,0,0.22);
+  transition: transform 0.25s ease;
+}
+.cf-score-label { opacity: 0.85; }
+.cf-score--pulse { transform: scale(1.08); }
+
+@media (max-width: 700px) {
+  .cf-hero { padding: 36px 0 28px; }
+  .cf-hero-inner, .cf-progress-inner { padding: 0 20px; }
+  .cf-container { padding: 24px 20px; }
+  .cf-score { right: 12px; bottom: 12px; padding: 8px 14px; font-size: 12.5px; }
+}
+
+@media print {
+  .cf-progress, .cf-score, .cf-nav, .cf-toc-check { display: none !important; }
+  .cf-hero { background: none; color: inherit; border-radius: 0; }
+  .cf-hero::before, .cf-hero::after { display: none; }
+}
 `;
 
 // ── Reader-CSS (nur Web-Export) ───────────────────────────────────────
