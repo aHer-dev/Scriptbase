@@ -20,6 +20,42 @@ export function initEditor(el) {
   container = el;
   renderEmpty();
   State.subscribe(render);
+  initLinkOpening(el);
+}
+
+/**
+ * Links in Blöcken per Strg/Cmd-Klick oder Mittelklick öffnen.
+ *
+ * Blockinhalte sind contenteditable – ein normaler Klick setzt dort nur
+ * den Cursor, statt dem Link zu folgen. Beim Schreiben will man aber
+ * nachsehen können, wohin eine Quelle führt.
+ *
+ * @param {HTMLElement} el Editor-Container
+ */
+function initLinkOpening(el) {
+  el.addEventListener("click", e => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    const link = e.target.closest?.("a[href]");
+    if (!link || !el.contains(link)) return;
+    e.preventDefault();
+    openExternally(link.getAttribute("href"));
+  });
+
+  // Mittelklick: auxclick, damit der Browser kein Autoscroll startet
+  el.addEventListener("auxclick", e => {
+    if (e.button !== 1) return;
+    const link = e.target.closest?.("a[href]");
+    if (!link || !el.contains(link)) return;
+    e.preventDefault();
+    openExternally(link.getAttribute("href"));
+  });
+}
+
+function openExternally(href) {
+  if (!href) return;
+  // Nur echte Ziele öffnen – "#..." und "javascript:" haben hier nichts verloren
+  if (!/^(https?:|mailto:)/i.test(href)) return;
+  window.open(href, "_blank", "noopener,noreferrer");
 }
 
 // ── Rendering ───────────────────────────────────────────────────────
