@@ -105,9 +105,26 @@ export function getActiveChapterId() {
 
 /**
  * Setzt einen komplett neuen Kurs (z.B. nach Import oder beim Laden).
- * @param {object} newCourse
+ *
+ * Bugfund: dies war bisher der einzige Schreibpfad ohne jede Struktur-
+ * pruefung - validateCourse() lief nur in core/project-io.js#loadProjectFromFile()
+ * und beim Start in loadFromStorage(), nicht hier. Alle aktuellen Aufrufer
+ * (Importer, project-io.js, App-Start) uebergeben bereits validierte/selbst
+ * konstruierte Kurse, diese Pruefung aendert fuer sie nichts - sie ist ein
+ * zentraler Schutzwall gegen kuenftige Aufrufer oder Mutator-Bugs, die sonst
+ * ein kaputtes Kursobjekt ungebremst bis nach IndexedDB durchreichen wuerden
+ * (validateCourse() beim naechsten Start kaeme dafuer zu spaet - der zuvor
+ * gute Stand waere dann schon ueberschrieben).
+ * @param {object|null} newCourse - null = "kein Kurs geladen"
  */
 export function setCourse(newCourse) {
+  if (newCourse != null) {
+    const { valid, errors } = validateCourse(newCourse);
+    if (!valid) {
+      console.error('State.setCourse(): ungueltiges Kursobjekt abgelehnt, bestehender Kurs bleibt erhalten.', errors);
+      return;
+    }
+  }
   undoStack.length = 0;
   redoStack.length = 0;
   currentGroup = null;
@@ -238,6 +255,15 @@ export async function reset() {
   try { await Projects.deleteDocument(); } catch (e) { /* ignore */ }
   Projects.clearLegacyLocalStorageDocument();
   revision = savedRevision = 0;
+  // setSaveState() behaelt "conflict" ueber normale Statuswechsel hinweg
+  // absichtlich bei (ein erfolgreicher Save waehrend eines Konflikts soll
+  // die Warnung nicht STILL wegwischen, siehe dortiger Kommentar) - ein
+  // vollstaendiger reset() ist aber ein echter Neuanfang, in dem ein
+  // Konflikt mit einem "anderen Tab" begrifflich nicht mehr existiert.
+  // Ohne dieses Zuruecksetzen blieb ein zuvor gesetztes conflict=true
+  // faelschlich ueber reset() hinweg bestehen (aufgefallen an genau
+  // diesem Test-Isolationsfall, siehe tests/state-tab-conflict.test.js).
+  saveState = { ...saveState, conflict: false };
   setSaveState('saved', null, 0);
   emit();
 }
@@ -362,12 +388,21 @@ let persistChain = Promise.resolve();
 
 function schedulePersist() {
   if (!APP.autosave || !course) return;
+  // Bugfund: ein erkannter Tab-Konflikt (siehe Abschnitt weiter unten) loeste
+  // bisher nur eine Warnung aus, blockierte aber keinen einzigen weiteren
+  // Schreibvorgang - der Autosave dieses Tabs ueberschrieb den frischeren
+  // Stand des anderen Tabs beim naechsten Debounce-Zyklus weiterhin
+  // kommentarlos, ob der Mensch die Warnung nun sah oder nicht. Es gibt nur
+  // EINEN Dokument-Slot ohne Versionshistorie - ein Ueberschreiben waere
+  // unwiederbringlich. runPersist() (siehe dort) ist jetzt der eine
+  // Durchlass-Punkt, der das tatsaechlich durchsetzt.
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(runPersist, DEBOUNCE_MS);
 }
 
 function runPersist() {
   if (!course) return;
+  if (saveState.conflict) return persistChain; // siehe Bugfund-Kommentar in schedulePersist()
   const snapshot = { schemaVersion: APP.schemaVersion, activeChapterId, course, atRevision: revision };
   persistChain = persistChain.then(() => persist(snapshot));
   return persistChain;
@@ -455,9 +490,22 @@ function broadcastSaved(atRevision) {
   catch (e) { /* ignore */ }
 }
 
-/** Blendet den Tab-Konflikt-Hinweis aus (z.B. nach explizitem Neuladen-Hinweis des Nutzers). */
+/**
+ * Blendet den Tab-Konflikt-Hinweis aus - eine bewusste, informierte
+ * Entscheidung des Menschen, in DIESEM Tab weiterzuarbeiten (die Alternative
+ * "Neu laden" bleibt in der Oberflaeche daneben verfuegbar). Da runPersist()
+ * waehrend eines aktiven Konflikts keine Schreibvorgaenge mehr ausfuehrt
+ * (siehe Bugfund-Kommentar dort), stoesst das Ausblenden - anders als vorher,
+ * wo ohnehin nie blockiert wurde - hier ausdruecklich einen neuen
+ * Speicherversuch an, falls es inzwischen ungesicherte Aenderungen gibt.
+ * Ohne das bliebe der Tab nach einem Dismiss sonst STILL fuer den Rest der
+ * Sitzung ungesichert, ohne dass irgendetwas in der Oberflaeche das anzeigt.
+ */
 export function dismissConflict() {
-  if (saveState.conflict) { saveState = { ...saveState, conflict: false }; emitSaveState(); }
+  if (!saveState.conflict) return;
+  saveState = { ...saveState, conflict: false };
+  emitSaveState();
+  if (revision !== savedRevision) schedulePersist();
 }
 
 /**

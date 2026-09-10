@@ -87,7 +87,16 @@ export function sanitizePlainText(raw) {
 // z.B. in importer/importer.js NACH der Asset-Umwandlung - würde sanitizeUrl()
 // "asset:" ablehnen, würde jede frisch umgewandelte Bildreferenz sofort
 // wieder auf "" zurückgesetzt.
-const SAFE_URL = /^(?:https?:\/\/|data:image\/|blob:|asset:|\.{0,2}\/|#)/i;
+//
+// Bugfund: "\.{0,2}\/" erlaubte mit NULL Punkten bereits einen blossen
+// fuehrenden Slash - das liess auch "//evil.com/bild.jpg" durch (ein
+// Browser interpretiert eine mit "//" beginnende URL als schema-relativ,
+// also als "https://evil.com/bild.jpg", nicht als eigenen Pfad). Damit
+// liesse sich ein externes Tracking-/Ersatzbild in einen SCORM-Export
+// einschleusen, obwohl die Policy ausdruecklich nur relative Pfade/Anker
+// erlauben soll. Ein einzelner fuehrender Slash (absoluter Pfad, "/bild.jpg")
+// bleibt erlaubt, ein zweiter direkt folgender Slash macht die URL ungueltig.
+const SAFE_URL = /^(?:https?:\/\/|data:image\/|blob:|asset:|\.{1,2}\/|\/(?!\/)|#)/i;
 
 /**
  * Prüft/bereinigt eine URL, die direkt als Attribut verwendet wird.

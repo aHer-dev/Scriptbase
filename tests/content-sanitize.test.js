@@ -68,6 +68,23 @@ test("sanitizeUrl(): verwirft gefaehrliche Schemata", () => {
   assert.strictEqual(sanitizeUrl(null), "");
 });
 
+test("Bugfund: sanitizeUrl() verwirft schema-relative URLs (doppelter fuehrender Slash)", () => {
+  // Ein Browser interpretiert eine mit "//" beginnende URL als schema-relativ
+  // (also z.B. als https://evil.example/tracker.png), nicht als eigenen
+  // Pfad. Die alte Regel liess mit NULL Punkten bereits einen blossen
+  // fuehrenden Slash durch, ohne zwischen einem echten absoluten Pfad
+  // ("/x") und einer externen schema-relativen URL ("//host/x") zu
+  // unterscheiden.
+  assert.strictEqual(sanitizeUrl("//evil.example/tracker.png"), "",
+    "schema-relative URL muss verworfen werden");
+  assert.strictEqual(sanitizeUrl("///evil.example/x"), "",
+    "auch mit mehr als zwei fuehrenden Slashes");
+  // Gegenproben: echte absolute/relative Pfade bleiben weiterhin erlaubt.
+  assert.strictEqual(sanitizeUrl("/bilder/x.jpg"), "/bilder/x.jpg");
+  assert.strictEqual(sanitizeUrl("../bilder/x.jpg"), "../bilder/x.jpg");
+  assert.strictEqual(sanitizeUrl("./bilder/x.jpg"), "./bilder/x.jpg");
+});
+
 test(
   "sanitizeUrl(): erlaubt asset:<id>-Referenzen (Regression Schritt 05: " +
   "sanitizeCourse() setzte frisch aus Data-URIs erzeugte asset:-Referenzen " +
