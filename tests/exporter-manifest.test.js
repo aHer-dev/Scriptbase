@@ -65,3 +65,16 @@ test("SCORM 2004: ebenfalls genau ein SCO", () => {
   const xml = buildManifest(course, ["shared/style.css"]);
   assert.strictEqual(countOccurrences(xml, 'adlcp:scormType="sco"'), 1);
 });
+
+test(
+  "Bugfund: buildManifest() dedupliziert index.html, wenn die Aufrufliste es bereits enthaelt " +
+  "(exakt der reale Aufrufstil aus exporter.js#runExport(): files[\"index.html\"] wird VOR " +
+  "Object.keys(files) gesetzt, siehe Datei-Kommentar dort)",
+  () => {
+    const course = buildSampleCourse();
+    const filesWieInDerProduktion = ["shared/style.css", "shared/scorm.js", "index.html"];
+    const xml = buildManifest(course, filesWieInDerProduktion);
+    assert.strictEqual(countOccurrences(xml, '<file href="index.html"/>'), 1,
+      "index.html darf nur einmal als <file> erscheinen, auch wenn die Aufrufliste es schon enthaelt");
+  }
+);

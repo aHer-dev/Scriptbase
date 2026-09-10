@@ -43,6 +43,7 @@ import { flushPendingEdits } from "../flush-pending.js";
 import { generateCSS } from "../design/renderer.js";
 import { getAllThemes }  from "../design/themes.js";
 import { deepClone } from "../core/utils.js";
+import { t } from "../i18n.js";
 
 // Kleine Bruecke INNERHALB der Vorschau-Seite (Schritt 12): nimmt
 // Nachrichten vom Elternfenster an, um live (ohne Neuladen, siehe
@@ -86,7 +87,7 @@ export function initReaderButton(topbarEl) {
   const btn = document.createElement("button");
   btn.className   = "reader-brand-btn";
   btn.id          = "btn-reader";
-  btn.title       = "Reader-Modus: Kurs interaktiv durcharbeiten (Esc = zurück)";
+  btn.title       = t('reader.title');
   btn.innerHTML   = `<i data-lucide="book-open" class="reader-brand-icon"></i><span>Reader</span>`;
   btn.addEventListener("click", () => openReader(btn));
 
@@ -102,7 +103,7 @@ export function initReaderButton(topbarEl) {
 
 async function openReader(trigger) {
   const course = State.getCourse();
-  if (!course?.chapters?.length) { alert("Kein Kurs geladen."); return; }
+  if (!course?.chapters?.length) { alert(t('reader.no_course')); return; }
 
   // Mehrfaches Öffnen darf keine doppelten Listener/Aktionen erzeugen -
   // ein vorheriges Overlay wird zuerst sauber geschlossen.
@@ -128,24 +129,24 @@ async function openReader(trigger) {
   overlay.className = "reader-overlay";
   overlay.innerHTML = `
     <div class="reader-bar" id="reader-bar">
-      <button class="reader-exit" id="reader-exit" title="Zurück zum Editor (Esc)">
-        ← <span class="reader-exit-label">Editor</span>
+      <button class="reader-exit" id="reader-exit" title="${t('reader.exit_title')}">
+        ← <span class="reader-exit-label">${t('reader.exit_label')}</span>
       </button>
       <div class="reader-nav">
-        <button class="reader-nav-btn" id="reader-prev" title="Vorheriges Kapitel (←)">‹</button>
+        <button class="reader-nav-btn" id="reader-prev" title="${t('reader.prev_title')}">‹</button>
         <span class="reader-pos" id="reader-pos"></span>
-        <button class="reader-nav-btn" id="reader-next" title="Nächstes Kapitel (→)">›</button>
+        <button class="reader-nav-btn" id="reader-next" title="${t('reader.next_title')}">›</button>
       </div>
       <div class="reader-controls">
-        <div class="reader-viewport-toggle" id="reader-viewport-toggle" role="group" aria-label="Ansichtsbreite">
-          <button class="reader-viewport-btn reader-viewport-btn--active" data-viewport="desktop" title="Desktop-Breite">🖥</button>
-          <button class="reader-viewport-btn" data-viewport="tablet" title="Tablet-Breite">📱</button>
-          <button class="reader-viewport-btn" data-viewport="mobile" title="Handy-Breite">📲</button>
+        <div class="reader-viewport-toggle" id="reader-viewport-toggle" role="group" aria-label="${t('reader.viewport_group')}">
+          <button class="reader-viewport-btn reader-viewport-btn--active" data-viewport="desktop" title="${t('reader.viewport_desktop')}">🖥</button>
+          <button class="reader-viewport-btn" data-viewport="tablet" title="${t('reader.viewport_tablet')}">📱</button>
+          <button class="reader-viewport-btn" data-viewport="mobile" title="${t('reader.viewport_mobile')}">📲</button>
         </div>
         <div class="reader-themes" id="reader-themes"></div>
         <div class="reader-font-ctrl">
-          <button class="reader-font-btn" id="reader-font-sm" title="Schrift kleiner">A−</button>
-          <button class="reader-font-btn" id="reader-font-lg" title="Schrift größer">A+</button>
+          <button class="reader-font-btn" id="reader-font-sm" title="${t('reader.font_smaller')}">A−</button>
+          <button class="reader-font-btn" id="reader-font-lg" title="${t('reader.font_larger')}">A+</button>
         </div>
       </div>
     </div>
@@ -158,8 +159,9 @@ async function openReader(trigger) {
   requestAnimationFrame(() => overlay.classList.add("reader-overlay--visible"));
 
   // Tastatur auf Elternseite (funktioniert, solange der Fokus dort liegt;
-  // liegt er im Iframe, navigiert player-runtime.js dort bereits selbst -
-  // siehe Datei-Kommentar).
+  // liegt er im Iframe, navigiert player-runtime.js dort bereits selbst und
+  // meldet Escape zusaetzlich per "sb-exit-request" hierher zurueck - siehe
+  // messageHandler unten und den Datei-Kommentar in player-runtime.js).
   overlay._keyHandler = e => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
     if (e.key === "Escape")                            closeReader();
@@ -168,13 +170,23 @@ async function openReader(trigger) {
   };
   document.addEventListener("keydown", overlay._keyHandler);
 
-  // Nur EIN eingehender Nachrichtentyp vom Iframe: Positions-Sync, siehe
-  // player/player-runtime.js#showChapter(). event.source-Prüfung reicht
-  // hier (keine Kanal-ID nötig, player-runtime.js kennt kein Reader-
-  // spezifisches Konzept - es ist derselbe Code wie im echten Export).
+  // Zwei eingehende Nachrichtentypen vom Iframe: Positions-Sync (siehe
+  // player/player-runtime.js#showChapter()) und, seit dem Bugfund unten,
+  // eine Escape-Austrittsanfrage. event.source-Prüfung reicht hier (keine
+  // Kanal-ID nötig, player-runtime.js kennt kein Reader-spezifisches
+  // Konzept - es ist derselbe Code wie im echten Export).
   messageHandler = e => {
     const iframe = document.getElementById("reader-iframe");
     if (!iframe || e.source !== iframe.contentWindow) return;
+    if (e.data?.type === "sb-exit-request") {
+      // Bugfund (Schritt 12-Regression): der Escape-Handler auf der
+      // Elternseite (overlay._keyHandler unten) griff nur, solange der
+      // Fokus dort lag. Lag er im Iframe (z.B. nach einem Klick in den
+      // Kursinhalt), tat Escape sichtbar nichts mehr - player-runtime.js
+      // meldet Escape jetzt zusaetzlich per postMessage, siehe dort.
+      closeReader();
+      return;
+    }
     if (e.data?.type !== "sb-status") return;
     const posEl = document.getElementById("reader-pos");
     if (posEl) posEl.textContent = `${e.data.index + 1} / ${e.data.total}`;
@@ -282,7 +294,7 @@ function renderThemeDots() {
     <button
       class="reader-theme-dot${th.id === current ? " reader-theme-dot--active" : ""}"
       data-theme="${th.id}"
-      title="${th.name} (nur Vorschau, ändert nicht das Kursdesign)"
+      title="${t('reader.theme_dot_title', { name: th.name })}"
       style="background:${th.vars["--cf-primary"]}">
     </button>`).join("");
 

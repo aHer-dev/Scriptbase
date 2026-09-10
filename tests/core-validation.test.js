@@ -141,3 +141,67 @@ test("Fehler stehen vor Warnungen in der Ergebnisliste", () => {
   assert.ok(lastErrorIdx !== -1 && firstWarnIdx !== -1, "Testaufbau sollte beide Schweregrade erzeugen");
   assert.ok(lastErrorIdx < firstWarnIdx, "trotz späterer Entstehung muss der Fehler vor der Warnung stehen");
 });
+
+// ── Bugfund: quiz_multi ohne markierte richtige Antwort ────────────────
+// editor/blocks.js laesst per Umschalt-Marker die letzte markierte richtige
+// Antwort abwaehlen (block.correct wird []). exporter/quiz-runtime.js
+// interpretierte data-correct="" bisher als "Option 0 ist richtig", weil
+// Number("") === 0. Ohne diese Validierung waere so eine Frage exportierbar
+// gewesen, obwohl fachlich keine Antwort mehr als richtig definiert ist.
+
+test("quiz_multi mit gefuelltem correct-Array -> kein Befund", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ_MULTI);
+  quiz.question = "Frage?";
+  quiz.options = ["A", "B", "", ""];
+  quiz.correct = [0];
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.deepStrictEqual(issues, []);
+});
+
+test("Bugfund: quiz_multi mit leerem correct-Array ([]) -> Fehler, blockiert Export", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ_MULTI);
+  quiz.question = "Frage?";
+  quiz.options = ["A", "B", "", ""];
+  quiz.correct = []; // letzte richtige Antwort im Editor abgewaehlt
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.ok(issues.some(i => i.messageKey === "validation.quiz_multi_no_correct" && i.severity === SEVERITY.ERROR));
+  assert.strictEqual(hasBlockingErrors(issues), true);
+});
+
+test("quiz_multi mit fehlendem/kaputtem correct (kein Array) -> ebenfalls Fehler", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ_MULTI);
+  quiz.question = "Frage?";
+  quiz.options = ["A", "B", "", ""];
+  quiz.correct = undefined;
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.ok(issues.some(i => i.messageKey === "validation.quiz_multi_no_correct"));
+});
+
+test("einfache quiz (Single-Choice) braucht KEIN correct-Array - keine Regression", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.question = "Frage?";
+  quiz.options = ["A", "B", "", ""];
+  quiz.correct = 0; // Zahl, kein Array - wie bei Single-Choice vorgesehen
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.deepStrictEqual(issues, []);
+});
+
+// ── Bugfund: hotspot mit correct, das auf keinen vorhandenen Hotspot zeigt ──
+
+test("hotspot mit gueltigem correct (zeigt auf vorhandenen Hotspot) -> kein Befund", () => {
+  const hs = createBlock(BLOCK_TYPES.HOTSPOT);
+  hs.src = "asset:abc";
+  hs.hotspots = [{ id: "hs1", x: 10, y: 10, r: 16, label: "A" }];
+  hs.correct = "hs1";
+  const issues = validateCourseForExport(courseWith(hs));
+  assert.deepStrictEqual(issues, []);
+});
+
+test("Bugfund: hotspot, dessen correct auf keinen vorhandenen Hotspot zeigt -> Fehler", () => {
+  const hs = createBlock(BLOCK_TYPES.HOTSPOT);
+  hs.src = "asset:abc";
+  hs.hotspots = [{ id: "hs1", x: 10, y: 10, r: 16, label: "A" }];
+  hs.correct = "hs_geloescht"; // z.B. aus einer beschaedigten/importierten Datei
+  const issues = validateCourseForExport(courseWith(hs));
+  assert.ok(issues.some(i => i.messageKey === "validation.hotspot_no_correct" && i.severity === SEVERITY.ERROR));
+});

@@ -155,7 +155,15 @@ function renderQuiz(block) {
 
 function renderQuizMulti(block) {
   if (!block.options?.length) return "";
-  const correct = (Array.isArray(block.correct) ? block.correct : [0]).join(",");
+  // Bugfund: [].join(",") ergibt "" - im Player-Skript (quiz-runtime.js)
+  // wurde ein leeres data-correct="" bisher als "Option 0 ist richtig"
+  // fehlinterpretiert (Number("") === 0), statt als "keine Antwort ist
+  // richtig". Fehlt block.correct oder ist es leer/kein Array, bleibt die
+  // Referenz jetzt ausdruecklich leer statt auf Index 0 zu raten - core/
+  // validation.js verhindert ohnehin, dass so eine Frage ueberhaupt
+  // exportiert wird (Export-Blockade), das hier ist nur die zweite
+  // Verteidigungslinie.
+  const correct = Array.isArray(block.correct) ? block.correct.join(",") : "";
   const opts = block.options.map((o, i) =>
     `<label class="sb-opt"><input type="checkbox" data-i="${i}"> ${sanitizeRichText(o || "")}</label>`
   ).join("");

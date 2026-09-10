@@ -37,6 +37,12 @@ const ENTRY_HREF = "index.html";
  * @returns {string}
  */
 export function buildManifest(course, files) {
+  // Bugfund: exporter/exporter.js#runExport() ruft dies mit Object.keys(files)
+  // auf, NACHDEM files["index.html"] bereits gesetzt wurde - ohne dieses
+  // Filtern erschiene ENTRY_HREF unten doppelt in den <file>-Referenzen.
+  // Hier statt beim Aufrufer behoben, damit der Vertrag ("files OHNE
+  // ENTRY_HREF selbst") unabhaengig vom jeweiligen Aufrufer eingehalten wird.
+  files = (files || []).filter(f => f !== ENTRY_HREF);
   const version = course?.scorm?.version ?? getAPIVersion();
   // Stabil ueber course.id statt course.title - ein Umbenennen darf die
   // Identitaet des Pakets gegenueber einer bestehenden Moodle-Aktivitaet

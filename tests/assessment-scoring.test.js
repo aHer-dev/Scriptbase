@@ -18,6 +18,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { buildScormRuntime } from "../exporter/scorm-runtime.js";
 import { makeMockAPI, runScormRuntime } from "./helpers/scorm-sandbox.js";
 
@@ -173,4 +174,97 @@ test("Einmaliges Beenden: mehrere unload/pagehide-Ereignisse rufen LMSFinish nur
   finish();
   const finishCalls = api.calls.filter(c => c[0] === "LMSFinish");
   assert.strictEqual(finishCalls.length, 1);
+});
+
+// ── Bugfund (kritisch, Gesamtpruefung nach Schritt 12): verwaiste Antworten ──
+// aus einem FRUEHEREN Export duerfen nicht in die Bewertung des AKTUELLEN
+// Kurses einfliessen. Ohne questionIds-Filterung (siehe Datei-Kommentar in
+// exporter/scorm-runtime.js) zaehlte summarize() blind ALLE Eintraege aus
+// answers/suspend_data mit - unabhaengig davon, ob die Frage im aktuellen
+// Kurs ueberhaupt noch existiert.
+
+test("Bugfund: alte Antworten zu inzwischen entfernten Fragen ergeben KEIN Ergebnis ueber 100%", () => {
+  // Kurs wurde von 10 auf 2 Fragen gekuerzt, aber unter derselben course.id
+  // erneut hochgeladen - Moodle liefert das ALTE suspend_data des Lerners.
+  const oldAnswers = Array.from({ length: 10 }, (_, i) => `q_alt_${i}:1`).join(",");
+  const runtimeCode = buildScormRuntime(
+    { completionTrigger: "on_quiz_pass", passingScore: 50 },
+    { totalQuestions: 2, questionIds: ["q_neu_0", "q_neu_1"] }
+  );
+  const api = makeMockAPI();
+  api.data["cmi.core.entry"] = "resume";
+  api.data["cmi.suspend_data"] = `v1||${oldAnswers}|`;
+  runScormRuntime(runtimeCode, api);
+
+  const raw = Number(api.data["cmi.core.score.raw"]);
+  assert.ok(raw === undefined || Number.isNaN(raw) || raw <= 100,
+    `score.raw darf nie ueber 100% liegen, war aber ${api.data["cmi.core.score.raw"]}`);
+  assert.notStrictEqual(api.data["cmi.core.lesson_status"], "completed",
+    "ohne jede aktuelle Antwort darf der Kurs nicht als abgeschlossen gelten");
+});
+
+test("Bugfund: werden ALLE Fragen entfernt, liefert score.raw kein Infinity", () => {
+  const runtimeCode = buildScormRuntime(
+    { completionTrigger: "on_quiz_pass", passingScore: 50 },
+    { totalQuestions: 0, questionIds: [] }
+  );
+  const api = makeMockAPI();
+  api.data["cmi.core.entry"] = "resume";
+  api.data["cmi.suspend_data"] = "v1||q_alt_0:1,q_alt_1:1,q_alt_2:1|";
+  runScormRuntime(runtimeCode, api);
+
+  assert.notStrictEqual(api.data["cmi.core.score.raw"], "Infinity");
+  assert.notStrictEqual(api.data["cmi.core.score.raw"], "NaN");
+});
+
+test("Bugfund-Gegenprobe: gueltige Antworten (bekannte questionIds) werden weiterhin korrekt gezaehlt", () => {
+  const runtimeCode = buildScormRuntime(
+    { completionTrigger: "on_quiz_pass", passingScore: 50 },
+    { totalQuestions: 2, questionIds: ["q1", "q2"] }
+  );
+  const api = makeMockAPI();
+  api.data["cmi.core.entry"] = "resume";
+  api.data["cmi.suspend_data"] = "v1||q1:1|";
+  const { window } = runScormRuntime(runtimeCode, api);
+
+  window.SB.track("q2", "choice", "0", true);
+  assert.strictEqual(Number(api.data["cmi.core.score.raw"]), 100);
+  assert.strictEqual(api.data["cmi.core.lesson_status"], "passed");
+});
+
+test("Rueckwaertskompatibel: ohne questionIds (aeltere Aufrufer) bleibt das bisherige, ungefilterte Verhalten erhalten", () => {
+  const runtimeCode = buildScormRuntime({ completionTrigger: "on_quiz_pass", passingScore: 50 }, { totalQuestions: 1 });
+  const api = makeMockAPI();
+  const { window } = runScormRuntime(runtimeCode, api);
+  window.SB.track("irgendeine_id", "choice", "0", true);
+  assert.strictEqual(Number(api.data["cmi.core.score.raw"]), 100);
+});
+
+test("Bugfund: findAPI() ueberlebt eine zirkulaere window.opener-Referenz ohne Absturz", () => {
+  // Zwei Popups, die sich gegenseitig als opener referenzieren, keine der
+  // beiden hat eine SCORM-API - vorher: unbegrenzte Rekursion -> RangeError,
+  // window.SB blieb komplett undefiniert (auch der Standalone-Fallback griff nicht).
+  const runtimeCode = buildScormRuntime({}, { totalQuestions: 0 });
+  const noop = () => {};
+  const winA = { location: { pathname: "/a" }, console, setTimeout: noop, setInterval: noop };
+  const winB = { location: { pathname: "/b" }, console, setTimeout: noop, setInterval: noop };
+  winA.window = winA; winA.parent = winA; winA.opener = winB;
+  winB.window = winB; winB.parent = winB; winB.opener = winA;
+  // addEventListener("load", fn) muss fn sofort ausloesen (wie tests/helpers/
+  // scorm-sandbox.js es fuer den Regelfall tut), sonst laeuft init() nie.
+  winA.addEventListener = (type, fn) => { if (type === "load") fn(); };
+  const ctx = vm.createContext(winA);
+  assert.doesNotThrow(() => vm.runInContext(runtimeCode, ctx, { filename: "scorm-runtime.js" }));
+  assert.ok(winA.SB, "window.SB muss trotz zirkulaerer opener-Kette existieren (Standalone-Fallback)");
+});
+
+test("Bugfund: cmi.suspend_data ueberschreitet nie das SCORM-1.2-Limit von 4096 Zeichen", () => {
+  const ids = Array.from({ length: 300 }, (_, i) => `frage_mit_langer_id_${i}`);
+  const runtimeCode = buildScormRuntime({}, { totalQuestions: ids.length, questionIds: ids });
+  const api = makeMockAPI();
+  const { window } = runScormRuntime(runtimeCode, api);
+  for (const id of ids) window.SB.track(id, "choice", "0", true);
+
+  const suspendData = api.data["cmi.suspend_data"];
+  assert.ok(suspendData.length <= 4096, `cmi.suspend_data ist ${suspendData.length} Zeichen lang, erlaubt sind 4096`);
 });

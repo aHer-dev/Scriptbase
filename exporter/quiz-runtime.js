@@ -48,14 +48,21 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
 
   // ── MC, mehrere richtige Antworten ────────────────────────────────
   document.querySelectorAll('.sb-quiz[data-type="quiz_multi"]').forEach(function (quiz) {
-    var correct = quiz.dataset.correct.split(",").map(Number);
+    // Bugfund: "".split(",") ergibt [""], und Number("") ist 0 - nicht NaN.
+    // Ein leeres data-correct wurde dadurch bisher als "Option 0 ist
+    // richtig" gewertet. Jetzt: leer bleibt leer ([]), keine falsche Rate.
+    var correctRaw = quiz.dataset.correct;
+    var correct = correctRaw ? correctRaw.split(",").map(Number) : [];
     var fb      = quiz.querySelector(".sb-fb");
     quiz.querySelector(".sb-submit").addEventListener("click", function () {
       var selected = [];
       quiz.querySelectorAll(".sb-opt input:checked").forEach(function (cb) {
         selected.push(parseInt(cb.dataset.i, 10));
       });
-      var isCorrect = correct.length === selected.length &&
+      // Ohne jede als richtig hinterlegte Antwort (correct.length === 0,
+      // sollte dank Export-Validierung nicht mehr vorkommen) gilt JEDE
+      // Abgabe als falsch statt "nichts angekreuzt" faelschlich zu belohnen.
+      var isCorrect = correct.length > 0 && correct.length === selected.length &&
         correct.every(function (c) { return selected.indexOf(c) !== -1; });
       quiz.querySelectorAll(".sb-opt").forEach(function (lbl) {
         var cb = lbl.querySelector("input");

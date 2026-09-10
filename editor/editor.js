@@ -18,11 +18,34 @@ import { t } from "../i18n.js";
 
 let container = null;
 
+// Bugfund (kritisch, Gesamtpruefung): jeder "laute" State.update() - z.B.
+// beim Verlassen eines Feldes per Klick auf ein anderes Feld - baut den
+// kompletten Canvas synchron neu auf (container.innerHTML = "", siehe
+// render() unten). Loeste das der BLUR-Handler des verlassenen Feldes aus,
+// geschah der Abriss GENAU in dem Moment, in dem der Browser noch dabei
+// war, den Fokus auf das per Klick angezielte, ANDERE Feld zu legen -
+// dessen DOM-Knoten existierte zu diesem Zeitpunkt aber schon nicht mehr.
+// Der Fokus landete dadurch nirgends (document.activeElement wurde BODY)
+// und jeder weitere Tastendruck ging spurlos verloren, ohne jede
+// Rueckmeldung (reproduziert: Feld A tippen -> Feld B anklicken -> sofort
+// weitertippen -> Text erscheint nirgends).
+//
+// pendingFocusTarget faengt genau dieses Ziel ab: eine auf `container` im
+// CAPTURING (nicht Bubbling) registrierte "blur"-Erfassung laeuft VOR dem
+// eigentlichen "blur"-Handler des verlassenen Feldes (der den Rebuild
+// ausloest) und merkt sich per event.relatedTarget, WOHIN der Browser den
+// Fokus als naechstes legen wollte. render() nutzt das, um nach dem Abriss
+// gezielt das entsprechende neue Feld (oder denselben Aktions-Button)
+// wiederzufinden und dorthin den Fokus (samt Cursor ans Feldende)
+// zurueckzugeben - siehe captureFocusIdentity()/restoreFocusIdentity().
+let pendingFocusTarget = null;
+
 export function initEditor(el) {
   container = el;
   renderEmpty();
   State.subscribe(render);
   initLinkOpening(el);
+  el.addEventListener("blur", e => { pendingFocusTarget = e.relatedTarget || null; }, true);
 
   // Auswahl-Hervorhebung ohne vollen Re-Render umsetzen (kein Cursor-/
   // Scroll-Verlust, siehe F03/F12-Vorgeschichte in Schritt 06) - einfach
@@ -139,6 +162,13 @@ function render(course) {
     if (!e.target.closest(".block-shell")) selectBlock(null);
   });
 
+  // Fokus-Ziel VOR dem Abriss ermitteln (siehe pendingFocusTarget-Kommentar
+  // oben) - einmalig konsumieren, damit ein spaeterer, unbeteiligter Rebuild
+  // (z.B. Kapitelwechsel) nicht versehentlich einen laengst veralteten Wert
+  // wiederverwendet.
+  const focusIdentity = captureFocusIdentity(pendingFocusTarget);
+  pendingFocusTarget = null;
+
   container.innerHTML = "";
   container.appendChild(canvas);
 
@@ -147,6 +177,82 @@ function render(course) {
   // nicht (siehe editor/blocks.js#renderBlock() fuer den ausfuehrlichen
   // Befund - betraf die neue Block-Aktionsleiste aus Schritt 10).
   window.lucide?.createIcons();
+
+  restoreFocusIdentity(focusIdentity);
+}
+
+// ── Fokus ueber einen Rebuild hinweg erhalten (siehe pendingFocusTarget) ──
+
+const FOCUSABLE_SELECTOR = 'input, textarea, [contenteditable="true"]';
+
+/**
+ * @param {Element|null} target - das ALTE (moeglicherweise inzwischen
+ *   losgeloeste) Element, dem der Fokus als naechstes galt. Ancestor-Bezuege
+ *   (closest/querySelectorAll) bleiben auf losgeloesten Teilbaeumen gueltig,
+ *   solange nur ihr WURZEL-Knoten aus dem Dokument entfernt wurde (der Fall
+ *   bei container.innerHTML = "") - deshalb funktioniert das trotz Abriss.
+ * @returns {object|null}
+ */
+function captureFocusIdentity(target) {
+  if (!target || !container.contains(target)) return null;
+
+  if (target.classList?.contains("chapter-heading")) return { kind: "heading" };
+
+  const shell = target.closest(".block-shell");
+  if (!shell) return null;
+  const blockId = shell.dataset.blockId;
+
+  const fields = Array.from(shell.querySelectorAll(FOCUSABLE_SELECTOR));
+  const fieldIndex = fields.indexOf(target);
+  if (fieldIndex !== -1) return { kind: "field", blockId, fieldIndex };
+
+  // Kein editierbares Feld, aber vielleicht ein Aktions-Button desselben
+  // Blocks (Duplizieren/Kopieren/Loeschen/Verschieben) - auch dahin lohnt
+  // sich die Fokus-Rueckgabe.
+  const buttons = Array.from(shell.querySelectorAll("button"));
+  const buttonIndex = buttons.indexOf(target);
+  if (buttonIndex !== -1) return { kind: "button", blockId, buttonIndex };
+
+  return null;
+}
+
+function restoreFocusIdentity(identity) {
+  if (!identity) return;
+
+  let target = null;
+  if (identity.kind === "heading") {
+    target = container.querySelector(".chapter-heading");
+  } else {
+    const shell = container.querySelector(`.block-shell[data-block-id="${identity.blockId}"]`);
+    if (shell) {
+      if (identity.kind === "field") {
+        target = shell.querySelectorAll(FOCUSABLE_SELECTOR)[identity.fieldIndex] || null;
+      } else if (identity.kind === "button") {
+        target = shell.querySelectorAll("button")[identity.buttonIndex] || null;
+      }
+    }
+  }
+  if (!target) return;
+
+  target.focus();
+  // Cursor ans Feldende: die urspruengliche, klickpositionsgenaue Platzierung
+  // ist nicht mehr rekonstruierbar (der physisch angeklickte DOM-Knoten
+  // existiert nach dem Rebuild nicht mehr) - Feldende ist ein sinnvoller,
+  // nicht-ueberraschender Kompromiss und in jedem Fall weit besser als der
+  // vorherige Zustand (Fokus/Cursor komplett verloren).
+  if (target.matches?.('[contenteditable="true"]')) placeCaretAtEnd(target);
+  else if (typeof target.setSelectionRange === "function") {
+    try { target.setSelectionRange(target.value.length, target.value.length); } catch { /* z.B. type=number/email erlauben keine Selektion */ }
+  }
+}
+
+function placeCaretAtEnd(el) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
 }
 
 // ── Insert Line ──────────────────────────────────────────────────────

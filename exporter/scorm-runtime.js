@@ -56,6 +56,18 @@ import { SCORM } from "../config.js";
 export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   const c = { ...SCORM, ...cfg };
   const totalQuestions = Number.isInteger(courseInfo.totalQuestions) ? courseInfo.totalQuestions : 0;
+  // Bugfund (kritisch, gefunden bei der Gesamtpruefung nach Schritt 12):
+  // cmi.suspend_data eines FRUEHEREN Exports kann Antworten zu Fragen
+  // enthalten, die im AKTUELLEN Kurs nicht mehr existieren (Kurs bearbeitet,
+  // Fragen entfernt/ersetzt, aber unter derselben course.id erneut in
+  // dieselbe Moodle-Aktivitaet hochgeladen - siehe exporter/manifest.js).
+  // Ohne Filterung zaehlt summarize() diese verwaisten Antworten weiterhin
+  // mit: score.raw kann ueber 100% steigen oder bei 0 aktuellen Fragen zu
+  // Infinity werden. questionIds (die stabilen block.id's aller AKTUELLEN
+  // Fragen, siehe player/assessment.js#collectQuestionIds()) grenzt das
+  // ein - fehlt es (aeltere Aufrufer/Tests), bleibt das alte, ungefilterte
+  // Verhalten erhalten.
+  const questionIds = Array.isArray(courseInfo.questionIds) ? courseInfo.questionIds : null;
 
   const config = JSON.stringify({
     scoreTracking:     c.scoreTracking !== false,
@@ -64,6 +76,7 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
     minimumTime:       typeof c.minimumTime === "number" ? c.minimumTime : null,
     bookmarking:       c.bookmarking !== false,
     totalQuestions:    totalQuestions,
+    questionIds:       questionIds,
   });
 
   return `// ScriptBase SCORM Runtime
@@ -86,6 +99,18 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   var checkpointTimer  = null;
   var minimumTimeTimer = null;
 
+  // null = altes Verhalten, keine Filterung (aeltere Aufrufer/Tests ohne
+  // questionIds). Ist die Liste vorhanden, ist sie die alleinige Quelle
+  // dafuer, welche Frage-IDs im AKTUELLEN Kurs ueberhaupt existieren.
+  var VALID_QUESTION_IDS = null;
+  if (CFG.questionIds) {
+    VALID_QUESTION_IDS = {};
+    for (var qi = 0; qi < CFG.questionIds.length; qi++) VALID_QUESTION_IDS[CFG.questionIds[qi]] = true;
+  }
+  function isKnownQuestionId(id) {
+    return VALID_QUESTION_IDS === null || Object.prototype.hasOwnProperty.call(VALID_QUESTION_IDS, id);
+  }
+
   // ── API im Window-Tree suchen ────────────────────────────
   // Cross-Origin-sicher: ein Window-Objekt aus einer anderen Origin lässt
   // (ohne allow-same-origin, siehe editor/reader.js-Vorschau, Schritt 12)
@@ -96,18 +121,24 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   function safeGet(win, prop) {
     try { return win[prop]; } catch (e) { return undefined; }
   }
-  function findAPI(win) {
+  function findAPI(win, totalHops) {
+    totalHops = totalHops || 0;
     var depth = 0;
-    while ((!safeGet(win, "API") && !safeGet(win, "API_1484_11")) && safeGet(win, "parent") && safeGet(win, "parent") !== win && depth < 10) {
+    while ((!safeGet(win, "API") && !safeGet(win, "API_1484_11")) && safeGet(win, "parent") && safeGet(win, "parent") !== win && depth < 10 && totalHops < 20) {
       win = win.parent;
       depth++;
+      totalHops++;
     }
     var api = safeGet(win, "API");
     if (api) return { api: api, version: "1.2" };
     var api2004 = safeGet(win, "API_1484_11");
     if (api2004) return { api: api2004, version: "2004" };
+    // Gesamt-Hop-Zaehler (parent- UND opener-Schritte) begrenzt die Rekursion
+    // auch bei zirkulaeren opener-Referenzen (z.B. zwei Popups, die sich
+    // gegenseitig als opener referenzieren) - sonst RangeError statt eines
+    // kontrollierten "keine API gefunden".
     var opener = safeGet(win, "opener");
-    if (opener) return findAPI(opener);
+    if (opener && opener !== win && totalHops < 20) return findAPI(opener, totalHops + 1);
     return null;
   }
 
@@ -157,10 +188,11 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
     var answeredCount = 0, correctCount = 0;
     for (var id in answers) {
       if (!Object.prototype.hasOwnProperty.call(answers, id) || !answers[id].submitted) continue;
+      if (!isKnownQuestionId(id)) continue; // verwaiste Antwort aus frueherem Export/Kursstand - siehe VALID_QUESTION_IDS
       answeredCount++;
       if (answers[id].correct) correctCount++;
     }
-    var rawPercent = answeredCount > 0 ? Math.round(correctCount / total * 100) : null;
+    var rawPercent = (total > 0 && answeredCount > 0) ? Math.round(correctCount / total * 100) : null;
     var complete   = total > 0 && answeredCount === total;
     var passed     = null;
     if (CFG.passingScore !== null && complete) passed = (correctCount / total * 100) >= CFG.passingScore;
@@ -238,14 +270,34 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   // Antworten UND letztes Kapitel liegen kompakt in cmi.suspend_data, nicht
   // nur die Position - "Fortsetzen erhält Antworten und Position".
 
+  // SCORM 1.2 begrenzt cmi.suspend_data offiziell auf 4096 Zeichen; manche
+  // LMS setzen das strikt durch. Ohne Kuerzung wuerde ein zu langer String
+  // entweder von LMSSetValue klanglos abgelehnt (stiller Datenverlust ALLER
+  // Antworten, nicht nur der ueberzaehligen) oder abgeschnitten gespeichert
+  // werden. MAX_SUSPEND_DATA_LENGTH laesst Sicherheitsabstand fuer Praefix/
+  // Kapitel-ID; bei Ueberschreitung werden die AELTESTEN Antworten zuerst
+  // verworfen (Einfuegereihenfolge von "answers"), bis es wieder passt -
+  // sichtbar im Log statt eines stillen LMS-seitigen Fehlers.
+  var MAX_SUSPEND_DATA_LENGTH = 4000;
+
   function encodeSuspendData() {
-    var pairs = [];
+    var ids = [];
     for (var id in answers) {
-      if (Object.prototype.hasOwnProperty.call(answers, id) && answers[id].submitted) {
-        pairs.push(id + ":" + (answers[id].correct ? 1 : 0));
-      }
+      if (Object.prototype.hasOwnProperty.call(answers, id) && answers[id].submitted) ids.push(id);
     }
-    return "v1|" + (lastChapterId || "") + "|" + pairs.join(",") + "|";
+    var prefix = "v1|" + (lastChapterId || "") + "|";
+    var truncated = false;
+    while (true) {
+      var pairs = [];
+      for (var i = 0; i < ids.length; i++) pairs.push(ids[i] + ":" + (answers[ids[i]].correct ? 1 : 0));
+      var encoded = prefix + pairs.join(",") + "|";
+      if (encoded.length <= MAX_SUSPEND_DATA_LENGTH || ids.length === 0) {
+        if (truncated) console.warn("[SB] cmi.suspend_data ueberschritt " + MAX_SUSPEND_DATA_LENGTH + " Zeichen - aelteste Antworten wurden verworfen, um das SCORM-1.2-Limit (4096) einzuhalten.");
+        return encoded;
+      }
+      ids.shift(); // aelteste zuerst verwerfen
+      truncated = true;
+    }
   }
 
   function decodeSuspendData(raw) {
@@ -262,7 +314,9 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
       if (!pair) continue;
       var sep = pair.lastIndexOf(":");
       if (sep === -1) continue;
-      answers[pair.slice(0, sep)] = { correct: pair.slice(sep + 1) === "1", submitted: true };
+      var qid = pair.slice(0, sep);
+      if (!isKnownQuestionId(qid)) continue; // Frage existiert im aktuellen Kurs nicht mehr
+      answers[qid] = { correct: pair.slice(sep + 1) === "1", submitted: true };
     }
   }
 

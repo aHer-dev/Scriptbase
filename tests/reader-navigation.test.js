@@ -96,3 +96,28 @@ test("Schliessen setzt den Fokus auf das ausloesende Element zurueck", () => {
 test("Mehrfaches Oeffnen schliesst ein vorhandenes Overlay zuerst (keine doppelten Listener)", () => {
   assert.match(readerSrc, /if \(overlay\) closeReader\(\{ ?immediate: ?true ?\}\)/);
 });
+
+// ── Bugfund (Schritt 12-Regression, gefunden bei der kritischen ────────────
+// Gesamtpruefung): editor/reader.js's Escape-Handler haengt nur am
+// Elternfenster-document. Seit Schritt 12 laeuft die Kapitelnavigation
+// INNERHALB des Iframes ueber das geteilte player/player-runtime.js - lag
+// der Fokus dort (z.B. nach einem Klick in den Kursinhalt), tat Escape
+// sichtbar nichts mehr (nachgestellt mit Playwright in echtem Chromium,
+// siehe CONTEXT.md). player-runtime.js meldet Escape jetzt zusaetzlich per
+// postMessage("sb-exit-request") an das Elternfenster zurueck.
+
+test("Bugfund: player-runtime.js meldet Escape per sb-exit-request ans Elternfenster", () => {
+  const playerSrc = readFileSync(join(__dirname, "../player/player-runtime.js"), "utf8");
+  assert.match(playerSrc, /e\.key === "Escape"/);
+  assert.match(playerSrc, /type: "sb-exit-request"/);
+});
+
+test("Bugfund: reader.js schliesst den Reader bei sb-exit-request vom Iframe", () => {
+  assert.match(readerSrc, /e\.data\?\.type === "sb-exit-request"/);
+  // Muss VOR der bestehenden sb-status-Weiche behandelt werden (sonst faellt
+  // sb-exit-request durch das "return" der sb-status-Pruefung).
+  const exitIdx = readerSrc.indexOf('e.data?.type === "sb-exit-request"');
+  const statusIdx = readerSrc.indexOf('e.data?.type !== "sb-status"');
+  assert.ok(exitIdx > -1 && statusIdx > -1 && exitIdx < statusIdx,
+    "sb-exit-request muss vor der sb-status-Weiche geprueft werden");
+});

@@ -71,8 +71,10 @@ async function runExport() {
   const files = { ...assetFiles };
   files["shared/style.css"]   = generateCSS(resolvedCourse);
   // course.scorm darf einzelne Werte aus config.js überschreiben
+  const questionIds = collectQuestionIds(resolvedCourse);
   files["shared/scorm.js"]    = buildScormRuntime(resolvedCourse.scorm, {
-    totalQuestions: collectQuestionIds(resolvedCourse).length,
+    totalQuestions: questionIds.length,
+    questionIds,
   });
   files["shared/quiz.js"]     = QUIZ_RUNTIME_JS;
   files["shared/progress.js"] = PROGRESS_RUNTIME_JS;
@@ -251,8 +253,10 @@ ${sections}
  */
 export function buildPlayerHTMLForPreview(course) {
   const css = generateCSS(course);
+  const previewQuestionIds = collectQuestionIds(course);
   const scormJs = buildScormRuntime(course.scorm, {
-    totalQuestions: collectQuestionIds(course).length,
+    totalQuestions: previewQuestionIds.length,
+    questionIds: previewQuestionIds,
   });
   return buildPlayerHTML(course)
     .replace('<link rel="stylesheet" href="shared/style.css">', `<style>${css}</style>`)

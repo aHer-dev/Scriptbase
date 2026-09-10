@@ -94,6 +94,20 @@ export const PLAYER_RUNTIME_JS = `// ScriptBase Player Runtime
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
       if (e.key === "ArrowRight" || e.key === "PageDown") navigate(1);
       else if (e.key === "ArrowLeft" || e.key === "PageUp") navigate(-1);
+      else if (e.key === "Escape") {
+        // Bugfund (Schritt 12-Regression): editor/reader.js's eigener
+        // Escape-Handler haengt nur am Elternfenster-document und bekommt
+        // nichts mehr mit, sobald der Fokus (z.B. nach einem Klick in den
+        // Iframe-Inhalt) HIER drin liegt - Escape tat dann sichtbar nichts
+        // mehr. Ein reales SCORM-Paket oder eine eigenstaendig geoeffnete
+        // Datei hoert hierauf nicht (stiller No-Op, wie beim "sb-status"
+        // oben), die Reader-Vorschau (Schritt 12) faengt es ab und schliesst.
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: "sb-exit-request" }, "*");
+          }
+        } catch (e2) { /* cross-origin o.ae. - harmlos ignorieren */ }
+      }
     });
 
     // Wiederaufnahme: dieselbe stabile Kapitel-ID wie beim letzten Verlassen,

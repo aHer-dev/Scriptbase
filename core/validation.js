@@ -73,6 +73,16 @@ export function validateCourseForExport(course) {
           if (filled.length < 2) {
             issues.push(issue(SEVERITY.ERROR, "validation.quiz_too_few_options", { title: chapter.title }, chapter, block));
           }
+          // Bugfund: bei quiz_multi laesst sich ueber den Umschalt-Marker im
+          // Editor (editor/blocks.js) die letzte markierte richtige Antwort
+          // abwaehlen - block.correct wird dann [] statt eines Index-Arrays.
+          // exporter/quiz-runtime.js interpretierte ein leeres data-correct=""
+          // bisher als "Option 0 ist richtig" (stillschweigend falsch, siehe
+          // dortiger Bugfund) - hier zuerst verhindern, dass so ein Kurs
+          // ueberhaupt exportiert wird.
+          if (block.type === "quiz_multi" && (!Array.isArray(block.correct) || block.correct.length === 0)) {
+            issues.push(issue(SEVERITY.ERROR, "validation.quiz_multi_no_correct", { title: chapter.title }, chapter, block));
+          }
           break;
         }
         case "true_false": {
@@ -99,6 +109,12 @@ export function validateCourseForExport(course) {
             issues.push(issue(SEVERITY.ERROR, "validation.hotspot_no_image", { title: chapter.title }, chapter, block));
           } else if (!(block.hotspots || []).length) {
             issues.push(issue(SEVERITY.ERROR, "validation.hotspot_no_marks", { title: chapter.title }, chapter, block));
+          } else if (!(block.hotspots || []).some(h => h?.id === block.correct)) {
+            // block.correct sollte auf einen tatsaechlich vorhandenen Hotspot
+            // zeigen - editor/blocks.js haelt das beim normalen Bearbeiten
+            // selbst konsistent, eine importierte/beschaedigte Datei kann
+            // das aber unterlaufen; sonst ist die Frage unloesbar.
+            issues.push(issue(SEVERITY.ERROR, "validation.hotspot_no_correct", { title: chapter.title }, chapter, block));
           }
           break;
         }
