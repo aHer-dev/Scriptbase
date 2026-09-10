@@ -151,8 +151,8 @@ html, body {
   height: 56px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 18px;
+  gap: 8px;
+  padding: 0 14px;
   background: var(--ed-topbar);
   border-bottom: 1px solid var(--ed-glass-border);
   backdrop-filter: blur(24px);
@@ -229,6 +229,107 @@ html, body {
   margin-left: auto;
 }
 
+/* ── Topbar: Undo/Redo, Speicherstatus, Sidebar-/Panel-Umschalter
+   (Schritt 09 – reduzierte Topbar) ──────────────────────────────── */
+.topbar-history {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.topbar-save-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--ed-text-muted);
+  white-space: nowrap;
+}
+
+.save-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #6b7280;
+  transition: background 0.2s;
+}
+.save-dot--saved  { background: #22c55e; }
+.save-dot--dirty  { background: #f59e0b; }
+.save-dot--saving { background: #3b82f6; animation: saveDotPulse 1.1s ease-in-out infinite; }
+.save-dot--error  { background: #ef4444; }
+
+@keyframes saveDotPulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}
+
+#btn-sidebar-toggle,
+#btn-panel-toggle {
+  flex-shrink: 0;
+}
+
+#btn-file-menu,
+#btn-export {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Datei-Menü (Topbar) ──────────────────────────────────────── */
+.file-menu {
+  position: fixed;
+  z-index: 500;
+  min-width: 200px;
+  background: var(--ed-panel, #1a1a2e);
+  border: 1px solid var(--ed-glass-border, rgba(255,255,255,0.1));
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 12px 40px rgba(0,0,0,0.4), 0 0 0 1px var(--ed-glass-border, rgba(255,255,255,0.06));
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: paletteIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.file-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ed-text);
+  cursor: pointer;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
+.file-menu-item:hover,
+.file-menu-item:focus-visible {
+  background: var(--ed-hover);
+}
+
+.file-menu-item--danger {
+  color: #f87171;
+}
+.file-menu-item--danger:hover {
+  background: rgba(239, 68, 68, 0.15);
+}
+
+.file-menu-divider {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--ed-glass-border);
+}
+
 /* ── Main three-column layout ──────────────────────────────── */
 #main {
   flex: 1;
@@ -267,6 +368,31 @@ html, body {
   overflow: hidden;
   position: relative;
   z-index: 2;
+  transition: width 0.2s ease, border-color 0.2s ease;
+}
+
+#sidebar.sidebar--collapsed {
+  width: 0;
+  border-right-color: transparent;
+}
+
+/* ── Drawer-Backdrop (nur im schmalen Layout, bei offenem Drawer) ───
+   Schließen: derselbe Topbar-Button, der geöffnet hat (erneuter Klick),
+   Escape oder Klick auf diese Backdrop - kein eigener Schließen-Button
+   im Drawer (kollidierte mit dem "+"-Button im Sidebar-Header). ──── */
+.layout-backdrop {
+  display: none;
+  position: fixed;
+  inset: 56px 0 0 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 40;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.layout-backdrop--visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .sidebar-header {
@@ -285,6 +411,34 @@ html, body {
   text-transform: uppercase;
   color: var(--ed-text-muted);
 }
+
+.sidebar-search {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ed-glass-border);
+  flex-shrink: 0;
+}
+
+.sidebar-search-input,
+.panel-search-input {
+  width: 100%;
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+  border: 1px solid var(--ed-glass-border);
+  background: var(--ed-glass);
+  color: var(--ed-text);
+  font-family: inherit;
+}
+.sidebar-search-input::placeholder,
+.panel-search-input::placeholder { color: var(--ed-text-muted); }
+.sidebar-search-input:focus,
+.panel-search-input:focus { outline: none; border-color: var(--ed-accent-border); }
+
+.panel-search {
+  padding: 10px 12px 0;
+  flex-shrink: 0;
+}
+.panel-search-empty { padding: 0 12px; }
 
 .chapter-list {
   flex: 1;
@@ -424,15 +578,18 @@ html, body {
   padding-right: 32px;
 }
 
-/* Rechte Leiste: Handle + Löschen-Button */
-.block-drag-handle,
-.block-delete-btn {
-  position: absolute;
-  right: 4px;
-  transition: opacity 0.15s, background 0.12s, color 0.12s;
+/* Sichtbare Blockauswahl (Schritt 10) - Grundlage für kontextbezogene
+   Eigenschaften im rechten Panel, siehe editor/page-settings.js. */
+.block-shell--selected {
+  outline: 2px solid var(--ed-accent);
+  outline-offset: 3px;
+  border-radius: 10px;
 }
 
 .block-drag-handle {
+  position: absolute;
+  right: 4px;
+  transition: opacity 0.15s, background 0.12s, color 0.12s;
   top: 50%;
   transform: translateY(-50%);
   width: 20px;
@@ -451,27 +608,43 @@ html, body {
 .block-drag-handle:hover { background: var(--ed-accent-dim); }
 .block-drag-handle:active { cursor: grabbing; }
 
-.block-delete-btn {
-  opacity: 0.35;
+/* Aktionsleiste: Duplizieren/Hoch/Runter/Löschen (Schritt 10) - schwebt
+   über der rechten oberen Blockecke, per Hover/Fokus/Auswahl sichtbar,
+   damit sie im Ruhezustand nicht permanent Platz vom Inhalt abzieht. */
+.block-actions {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 2;
 }
-.block-shell:hover .block-delete-btn { opacity: 1; }
+.block-shell:hover .block-actions,
+.block-shell:focus-within .block-actions,
+.block-shell--selected .block-actions {
+  opacity: 1;
+}
 
-.block-delete-btn {
-  top: 4px;
+.block-action-btn {
   width: 20px;
   height: 20px;
-  border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: var(--ed-accent);
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ed-accent);
+  cursor: pointer;
   padding: 0;
+  transition: background 0.12s, color 0.12s;
 }
+.block-action-btn .lucide-icon { width: 13px; height: 13px; }
+.block-action-btn:hover { background: var(--ed-accent-dim); }
+.block-action-btn:disabled { opacity: 0.3; cursor: default; pointer-events: none; }
+
 .block-delete-btn:hover {
   background: rgba(239, 68, 68, 0.18);
   color: #ef4444;
@@ -497,7 +670,30 @@ html, body {
   padding-right: 10px;
 }
 
-.block p, .block h1, .block h2, .block h3 { color: var(--ed-text); }
+.block p { color: var(--ed-text); }
+
+/* Ueberschriften wie im Export: h1 mit Unterstrich, h2 mit Balken links.
+   Gerechnet wird in --ed-accent statt --cf-primary, damit die dunklen
+   Themes lesbar bleiben; der Abstand nach oben liegt schon am Block. */
+.block h1 {
+  color: var(--ed-accent);
+  border-bottom: 3px solid var(--ed-accent);
+  padding-bottom: 8px;
+  font-size: 1.8em;
+  margin: 0;
+}
+.block h2 {
+  color: var(--ed-accent);
+  border-left: 5px solid var(--ed-accent);
+  padding-left: 10px;
+  font-size: 1.35em;
+  margin: 0;
+}
+.block h3 {
+  color: color-mix(in srgb, var(--ed-accent) 78%, var(--ed-text));
+  font-size: 1.12em;
+  margin: 0;
+}
 
 /* ── Lernboxen ──────────────────────────────────────────────── */
 .atm-merke,
@@ -506,9 +702,9 @@ html, body {
 .atm-quiz,
 .atm-aufgabe,
 .atm-checkliste {
-  border-left: 3px solid;
-  border-radius: 10px;
-  padding: 14px 16px;
+  border-left: 5px solid;
+  border-radius: 4px;
+  padding: 14px 18px;
   margin-bottom: 10px;
   position: relative;
   font-size: 14px;
@@ -521,7 +717,8 @@ html, body {
 .atm-merke   { background: var(--ed-merke-bg);   border-color: var(--ed-merke);   }
 .atm-klinik  { background: var(--ed-klinik-bg);  border-color: var(--ed-klinik);  }
 .atm-tipp    { background: var(--ed-tipp-bg);    border-color: var(--ed-tipp);    }
-.atm-quiz    { background: var(--ed-quiz-bg);    border-color: var(--ed-quiz);    }
+/* Selbsttest als umrandete Karte, nicht als Randstreifen - wie im Export */
+.atm-quiz    { background: var(--ed-quiz-bg);    border: 2px solid var(--ed-quiz); border-radius: 8px; padding: 16px 20px; }
 .atm-aufgabe { background: var(--ed-aufgabe-bg); border-color: var(--ed-aufgabe); }
 .atm-checkliste { background: var(--ed-accent-soft); border-color: var(--ed-accent); }
 
@@ -532,6 +729,8 @@ html, body {
 .atm-aufgabe:hover { box-shadow: 0 0 18px rgba(16,185,129,.18);  }
 .atm-checkliste:hover { box-shadow: 0 0 18px var(--ed-accent-glow); }
 
+/* Titelzeile wie in der Vorlage: normale Schriftgroesse, fett, in der
+   Farbe der Box - nicht als Mini-Versalien-Label. */
 .atm-merke   > strong:first-child,
 .atm-klinik  > strong:first-child,
 .atm-tipp    > strong:first-child,
@@ -539,9 +738,16 @@ html, body {
 .atm-aufgabe > strong:first-child,
 .atm-checkliste > strong:first-child {
   display: block;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  margin-bottom: 6px;
+}
+/* Einzige Ausnahme: der Klinik-Titel steht auch in der Vorlage in Versalien */
+.atm-klinik > strong:first-child {
+  font-size: 0.9em;
+  letter-spacing: 0.5px;
   text-transform: uppercase;
   margin-bottom: 8px;
 }
@@ -584,9 +790,9 @@ html, body {
 .atm-info,
 .atm-muskel,
 .atm-reflexion {
-  border-left: 3px solid;
-  border-radius: 10px;
-  padding: 14px 16px;
+  border-left: 5px solid;
+  border-radius: 4px;
+  padding: 14px 18px;
   margin-bottom: 10px;
   position: relative;
   font-size: 14px;
@@ -602,14 +808,14 @@ html, body {
   border-color: #2c7a5b;
 }
 .atm-lernziele:hover { box-shadow: 0 0 18px rgba(44,122,91,.22); }
-.atm-lernziele strong {
+.atm-lernziele > strong:first-child {
   display: block;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-  color: #2c7a5b;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  margin-bottom: 6px;
+  color:#2c7a5b;
 }
 
 /* Eselsbrücke (gelb) */
@@ -618,14 +824,14 @@ html, body {
   border-color: #d4a017;
 }
 .atm-eselsbruecke:hover { box-shadow: 0 0 18px rgba(212,160,23,.22); }
-.atm-eselsbruecke strong {
+.atm-eselsbruecke > strong:first-child {
   display: block;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-  color: #d4a017;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  margin-bottom: 6px;
+  color:#d4a017;
 }
 
 /* Info (blau) */
@@ -634,14 +840,14 @@ html, body {
   border-color: #4682b4;
 }
 .atm-info:hover { box-shadow: 0 0 18px rgba(70,130,180,.22); }
-.atm-info strong {
+.atm-info > strong:first-child {
   display: block;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-  color: #5b9bd5;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  margin-bottom: 6px;
+  color:#5b9bd5;
 }
 
 /* Reflexion (blau-grau) */
@@ -650,14 +856,14 @@ html, body {
   border-color: #4682b4;
 }
 .atm-reflexion:hover { box-shadow: 0 0 18px rgba(70,130,180,.18); }
-.atm-reflexion strong {
+.atm-reflexion > strong:first-child {
   display: block;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-  color: #5b9bd5;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  margin-bottom: 6px;
+  color:#5b9bd5;
 }
 
 /* Muskeldatenblatt */
@@ -683,8 +889,8 @@ html, body {
 .muskel-name.is-empty::before { content: attr(data-placeholder); color: var(--ed-text-muted); }
 .muskel-grid {
   display: grid;
-  grid-template-columns: 110px 1fr;
-  gap: 5px 10px;
+  grid-template-columns: 130px 1fr;
+  gap: 4px 12px;
   margin: 0;
 }
 .muskel-grid dt {
@@ -733,9 +939,15 @@ html, body {
   border-left: 1px solid var(--ed-glass-border);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  overflow: auto;
+  overflow: hidden;
   position: relative;
   z-index: 2;
+  transition: width 0.2s ease, border-color 0.2s ease;
+}
+
+#panel.panel--collapsed {
+  width: 0;
+  border-left-color: transparent;
 }
 
 .panel-section {
@@ -751,6 +963,51 @@ html, body {
   color: var(--ed-text-muted);
   margin-bottom: 10px;
 }
+
+/* ── Panel-Reiter: Einfügen / Eigenschaften / Gestaltung (Schritt 09) ─ */
+.panel-tablist {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--ed-glass-border);
+  position: sticky;
+  top: 0;
+  background: var(--ed-panel);
+  z-index: 3;
+}
+
+.panel-tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 4px 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ed-text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.15s;
+}
+
+.panel-tab .lucide-icon { width: 15px; height: 15px; }
+
+.panel-tab:hover { color: var(--ed-text); }
+
+.panel-tab[aria-selected="true"] {
+  color: var(--ed-accent);
+  border-bottom-color: var(--ed-accent);
+}
+
+.panel-tabpanels { flex: 1; overflow-y: auto; }
+.panel-tabpanel[hidden] { display: none; }
+
+.mode-toggle-row { display: flex; }
+.mode-toggle-row .btn { display: flex; align-items: center; gap: 6px; }
 
 .block-palette {
   display: grid;
@@ -961,6 +1218,92 @@ html, body {
   justify-content: center;
 }
 
+.confirm-dialog--wide {
+  max-width: 480px;
+}
+
+/* ── Projektstart-Dialog (Schritt 10) ────────────────────────────── */
+.start-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.start-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  border: 1px solid var(--ed-glass-border);
+  border-radius: 12px;
+  background: var(--ed-glass);
+  color: var(--ed-text);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+.start-option:hover,
+.start-option:focus-visible {
+  background: var(--ed-hover);
+  border-color: var(--ed-accent-border);
+  transform: translateY(-1px);
+}
+.start-option .lucide-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--ed-accent);
+  margin-bottom: 2px;
+}
+.start-option strong { font-size: 13px; }
+.start-option span   { font-size: 11.5px; color: var(--ed-text-muted); }
+
+.fatal-error {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: #0b1220;
+  color: #e5e7eb;
+  font-size: 15px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.fatal-error p {
+  max-width: 480px;
+}
+
+.confirm-dialog-details {
+  width: 100%;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--ed-text-muted);
+}
+
+.confirm-dialog-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.confirm-dialog-details pre {
+  margin: 8px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--ed-glass);
+  border: 1px solid var(--ed-glass-border);
+  border-radius: 8px;
+  padding: 10px;
+}
+
 .confirm-cancel {
   background: var(--ed-glass);
   border-color: var(--ed-glass-border);
@@ -1156,36 +1499,11 @@ html, body {
   color: var(--ed-text);
 }
 
-/* ── Theme-Farbpunkt ─────────────────────────────────────────── */
-.btn-theme-dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--ed-accent);
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  flex-shrink: 0;
-  box-shadow: 0 0 8px var(--ed-accent-glow, rgba(124,90,245,0.4));
-  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s;
-}
-.btn-theme-dot:hover {
-  transform: scale(1.25);
-  box-shadow: 0 0 14px var(--ed-accent-glow, rgba(124,90,245,0.5));
-}
-.btn-theme-dot--open {
-  transform: scale(1.15);
-  box-shadow: 0 0 0 3px var(--ed-accent-border, rgba(124,90,245,0.3)),
-              0 0 14px var(--ed-accent-glow, rgba(124,90,245,0.5));
-}
-
-/* ── Mode toggle ────────────────────────────────────────────── */
-.btn-mode {
-  width: 32px;
-  height: 32px;
-  font-size: 16px;
-  padding: 0;
-  flex-shrink: 0;
+.btn:disabled,
+.btn-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
 }
 
 /* ── Colour picker (design panel) ──────────────────────────── */
@@ -1815,14 +2133,22 @@ input[type="range"].layout-range::-moz-range-thumb {
   color: var(--ed-text);
   outline: none;
 }
+/* Kopfzeile farbig und Zebrastreifen wie in der Vorlage */
 .editor-table th {
-  font-weight: 700;
-  background: var(--ed-glass);
+  font-weight: 600;
+  background: var(--ed-accent);
+  color: #fff;
 }
+.editor-table tr:nth-child(even) td { background: rgba(127,127,127,0.07); }
 .editor-table th:focus,
 .editor-table td:focus {
   background: rgba(99, 102, 241, 0.06);
   border-color: var(--ed-accent-border);
+}
+/* Die Kopfzeile behaelt beim Tippen ihren Grund - sonst stuende
+   die weisse Schrift auf einem hellen Fokus-Ton. */
+.editor-table th:focus {
+  background: color-mix(in srgb, var(--ed-accent) 88%, #000);
 }
 
 .table-controls {
@@ -2079,6 +2405,13 @@ figure.drop-zone {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   animation: paletteIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Slash-Menü (Schritt 10): Position wird per JS (fixed, left/top am
+   Cursor) gesetzt statt der zentrierten "+"-Varianten-Defaults oben. */
+.insert-palette--slash {
+  transform: none;
+  animation: none;
 }
 
 @keyframes paletteIn {
@@ -2341,23 +2674,50 @@ figure.drop-zone {
   color: var(--ed-text);
 }
 
-/* Mode-Toggle (Dark ↔ Light) */
-.reader-mode-btn {
-  margin-left: 4px;
-  padding-left: 12px;
-  border-left: 1px solid var(--ed-glass-border);
-  border-radius: 0 6px 6px 0;
-  font-size: 13px;
+/* ── Ansichtsbreite Desktop/Tablet/Handy (Schritt 12) ─────────────── */
+.reader-viewport-toggle {
+  display: flex;
+  gap: 3px;
   padding-right: 8px;
+  border-right: 1px solid var(--ed-glass-border);
+}
+
+.reader-viewport-btn {
+  background: var(--ed-glass);
+  border: 1px solid var(--ed-glass-border);
+  color: var(--ed-text-muted);
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.4;
+  font-family: inherit;
+  transition: background 0.15s, color 0.15s;
+}
+.reader-viewport-btn:hover { background: var(--ed-glass-hover); color: var(--ed-text); }
+.reader-viewport-btn--active {
+  background: var(--ed-accent-dim);
+  border-color: var(--ed-accent-border);
   color: var(--ed-text);
 }
 
-/* ── iframe ───────────────────────────────────────────────────────── */
-.reader-iframe {
+/* ── iframe + Breiten-Rahmen ──────────────────────────────────────── */
+.reader-frame-wrap {
   flex: 1;
+  display: flex;
+  justify-content: center;
+  overflow: auto;
+  background: var(--ed-bg-grad, #111008);
+}
+
+.reader-iframe {
+  flex-shrink: 0;
   border: none;
-  width: 100%;
-  background: transparent;
+  width: var(--reader-frame-width, 100%);
+  max-width: 100%;
+  height: 100%;
+  background: #fff;
+  transition: width 0.2s ease;
 }
 
 /* ── Reader-Button im Topbar (neben ScriptBase Brand) ────────────── */
@@ -2438,6 +2798,103 @@ figure.drop-zone {
   .import-report { left: 16px; right: 16px; max-width: none; }
 }
 
+/* ── Import-Vorschau + dauerhaft einsehbarer Bericht (Schritt 11) ──── */
+.import-preview {
+  max-width: 560px;
+  text-align: left;
+  align-items: stretch;
+}
+.import-preview .confirm-dialog-title,
+.import-preview .confirm-dialog-text {
+  text-align: center;
+}
+
+.import-preview-chapters {
+  max-height: 160px;
+  overflow-y: auto;
+  border: 1px solid var(--ed-glass-border);
+  border-radius: 10px;
+  padding: 4px 0;
+}
+.import-preview-chapters ol {
+  list-style: none;
+  counter-reset: import-chapter;
+}
+.import-preview-chapters li {
+  counter-increment: import-chapter;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+.import-preview-chapters li::before {
+  content: counter(import-chapter, decimal-leading-zero) ".";
+  color: var(--ed-text-muted);
+  margin-right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.import-preview-count {
+  color: var(--ed-text-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.import-preview-findings-header {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ed-text-muted);
+  margin-top: 4px;
+}
+
+.import-preview-findings {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--ed-glass-border);
+  border-radius: 10px;
+}
+
+.import-findings-empty {
+  padding: 14px 12px;
+  font-size: 12.5px;
+  color: var(--ed-text-muted);
+  text-align: center;
+}
+
+.import-findings-list { list-style: none; }
+.import-finding {
+  display: flex;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--ed-glass-border);
+}
+.import-finding:last-child { border-bottom: none; }
+.import-finding-icon { flex-shrink: 0; }
+.import-finding--error { color: #f87171; }
+.import-finding--warn  { color: #f59e0b; }
+.import-finding--info  { color: var(--ed-text-muted); }
+.import-finding-text strong { color: var(--ed-text); }
+
+.btn-import-report-indicator {
+  margin-left: 10px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid var(--ed-glass-border);
+  background: var(--ed-glass);
+  color: var(--ed-text-muted);
+  cursor: pointer;
+}
+.btn-import-report-indicator:hover {
+  color: var(--ed-text);
+  border-color: var(--ed-accent-border);
+}
+
 /* ── Warnung bei fehlgeschlagenem Autosave ──────────────────────────
    Muss auffallen: der Kurs liegt sonst nur im Arbeitsspeicher und ist
    beim nächsten Neuladen weg.                                         */
@@ -2486,4 +2943,58 @@ figure.drop-zone {
 .import-report-warn {
   color: #f59e0b;
   font-size: 12px;
+}
+
+/* ── Responsive Grundlayout (Schritt 09) ──────────────────────────────
+   Ab 1024px: Sidebar/Panel sind normale, per Breite ein-/ausklappbare
+   Flex-Spalten (siehe .sidebar--collapsed/.panel--collapsed oben).
+   Darunter (Tablet/Handy): beide werden zu Overlay-Drawern über dem
+   Editor - fixiert, standardmäßig per transform ausgeblendet, geöffnet
+   über dieselben Topbar-Buttons (ui/layout.js entscheidet anhand der
+   Fensterbreite, welches Verhalten gilt). Der Editor bekommt dadurch
+   automatisch die volle Breite, ohne eigene Regeln - Sidebar/Panel
+   verlassen mit position:fixed den Flex-Fluss von #main.               */
+@media (max-width: 1023px) {
+  #sidebar,
+  #panel {
+    position: fixed;
+    top: 56px;
+    bottom: 0;
+    width: min(85vw, 320px);
+    z-index: 45;
+    box-shadow: 0 0 32px rgba(0, 0, 0, 0.35);
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Eingeklappt-Zustand ist im Drawer-Modus bedeutungslos - dort zählt
+     nur drawer--open. */
+  #sidebar.sidebar--collapsed,
+  #panel.panel--collapsed { width: min(85vw, 320px); }
+
+  #sidebar { left: 0; transform: translateX(-100%); }
+  #panel   { right: 0; transform: translateX(100%); }
+
+  #sidebar.drawer--open,
+  #panel.drawer--open { transform: translateX(0); }
+
+  .layout-backdrop { display: block; }
+}
+
+/* Topbar: Textlabels ausblenden, nur Icons/Kernaktionen bleiben. Schwelle
+   bewusst höher als das sonst in dieser Datei übliche 700px, weil das
+   Prüfkriterium aus Schritt 09 explizit auch 768px (Tablet) verlangt - bei
+   voller Beschriftung reicht das dort nicht für Titel-Eingabe + primären
+   Exportknopf gleichzeitig. */
+@media (max-width: 900px) {
+  #topbar { gap: 6px; padding: 0 10px; }
+  .logo-wordmark { display: none; }
+  .topbar-brand::after { display: none; }
+  .reader-brand-btn span { display: none; }
+  .btn-file-menu-label { display: none; }
+  #btn-file-menu { padding: 5px 8px; }
+  .save-label { display: none; }
+  .topbar-save-status { padding: 0 2px; }
+  .btn-export-label { display: none; }
+  #btn-export { padding: 5px 8px; }
+  .topbar-title { min-width: 40px; }
 }

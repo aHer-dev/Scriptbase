@@ -1,0 +1,143 @@
+/**
+ * tests/core-validation.test.js – Export-Validierung (Schritt 12)
+ * ===================================================================
+ * Prüfkriterium wörtlich: "Eine ungültige bewertete Frage verhindert die
+ * Freigabe [...]". Deckt die reine Prüf-Logik ab; dass ein Klick auf den
+ * Befund tatsächlich zum Block springt, prüft die Playwright-Suite
+ * (step12-export-check.mjs), das braucht einen echten Editor/DOM.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { validateCourseForExport, hasBlockingErrors, SEVERITY } from "../core/validation.js";
+import { createCourse, addChapter } from "../core/course.js";
+import { createChapter, addBlock } from "../core/chapter.js";
+import { createBlock, BLOCK_TYPES } from "../core/block-types.js";
+
+function courseWith(...blocks) {
+  const course = createCourse("Testkurs");
+  const chapter = createChapter("Kapitel 1");
+  blocks.forEach(b => addBlock(chapter, b));
+  addChapter(course, chapter);
+  return course;
+}
+
+test("kein Kurs / keine Kapitel -> Fehler", () => {
+  const course = createCourse("Leer");
+  const issues = validateCourseForExport(course);
+  assert.ok(issues.some(i => i.messageKey === "validation.no_chapters" && i.severity === SEVERITY.ERROR));
+  assert.strictEqual(hasBlockingErrors(issues), true);
+});
+
+test("leeres Kapitel -> Warnung, kein Fehler", () => {
+  const course = createCourse("Testkurs");
+  addChapter(course, createChapter("Leeres Kapitel"));
+  const issues = validateCourseForExport(course);
+  assert.ok(issues.some(i => i.messageKey === "validation.empty_chapter" && i.severity === SEVERITY.WARNING));
+  assert.strictEqual(hasBlockingErrors(issues), false);
+});
+
+test("gültige MC-Frage (>=2 gefüllte Optionen) -> kein Befund", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.question = "Frage?";
+  quiz.options = ["Richtig", "Falsch", "", ""];
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.deepStrictEqual(issues, []);
+});
+
+test("MC-Frage ohne Fragetext -> Fehler, auch wenn die Optionen gefüllt sind", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.question = "   ";
+  quiz.options = ["Richtig", "Falsch", "", ""];
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.ok(issues.some(i => i.messageKey === "validation.quiz_no_question" && i.severity === SEVERITY.ERROR));
+  assert.strictEqual(hasBlockingErrors(issues), true);
+});
+
+test("Prüfkriterium wörtlich: MC-Frage mit weniger als zwei gültigen Optionen blockiert den Export und ist blockgenau verknüpft", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.question = "Frage?";
+  quiz.options = ["Nur eine Option", "", "", ""];
+  const course = courseWith(quiz);
+  const issues = validateCourseForExport(course);
+
+  const found = issues.find(i => i.messageKey === "validation.quiz_too_few_options");
+  assert.ok(found, "Befund fuer die ungueltige Frage fehlt");
+  assert.strictEqual(found.severity, SEVERITY.ERROR);
+  assert.strictEqual(found.blockId, quiz.id, "Befund muss auf den genauen Block verweisen (Sprung-Ziel)");
+  assert.strictEqual(found.chapterId, course.chapters[0].id);
+  assert.strictEqual(hasBlockingErrors(issues), true, "eine ungueltige bewertete Frage MUSS den Export blockieren");
+});
+
+test("Wahr/Falsch ohne Aussage -> Fehler", () => {
+  const tf = createBlock(BLOCK_TYPES.TRUE_FALSE);
+  tf.statement = "  ";
+  const issues = validateCourseForExport(courseWith(tf));
+  assert.ok(issues.some(i => i.messageKey === "validation.true_false_empty" && i.severity === SEVERITY.ERROR));
+});
+
+test("Lückentext ohne Lösung -> Fehler; mit Lösung -> kein Befund", () => {
+  const luecke = createBlock(BLOCK_TYPES.LUECKE);
+  luecke.text = "Das Herz hat ___ Kammern.";
+  luecke.blanks = [""];
+  let issues = validateCourseForExport(courseWith(luecke));
+  assert.ok(issues.some(i => i.messageKey === "validation.luecke_incomplete"));
+
+  luecke.blanks = ["vier"];
+  issues = validateCourseForExport(courseWith(luecke));
+  assert.deepStrictEqual(issues, []);
+});
+
+test("Zuordnung mit weniger als zwei vollständigen Paaren -> Fehler", () => {
+  const z = createBlock(BLOCK_TYPES.ZUORDNUNG);
+  z.pairs = [{ left: "A", right: "1" }, { left: "B", right: "" }];
+  const issues = validateCourseForExport(courseWith(z));
+  assert.ok(issues.some(i => i.messageKey === "validation.zuordnung_too_few_pairs" && i.severity === SEVERITY.ERROR));
+});
+
+test("Bildklick ohne Bild bzw. ohne Markierungen -> Fehler", () => {
+  const h1 = createBlock(BLOCK_TYPES.HOTSPOT);
+  h1.src = "";
+  assert.ok(validateCourseForExport(courseWith(h1)).some(i => i.messageKey === "validation.hotspot_no_image"));
+
+  const h2 = createBlock(BLOCK_TYPES.HOTSPOT);
+  h2.src = "asset:abc";
+  h2.hotspots = [];
+  assert.ok(validateCourseForExport(courseWith(h2)).some(i => i.messageKey === "validation.hotspot_no_marks"));
+});
+
+test("Bild ohne Quelle -> nur Warnung, kein Fehler", () => {
+  const img = createBlock(BLOCK_TYPES.IMAGE);
+  img.src = "";
+  const issues = validateCourseForExport(courseWith(img));
+  assert.ok(issues.some(i => i.messageKey === "validation.image_missing_src" && i.severity === SEVERITY.WARNING));
+  assert.strictEqual(hasBlockingErrors(issues), false);
+});
+
+test("ungültige SCORM-Einstellungen (passingScore/completionTrigger) -> Fehler", () => {
+  const course = courseWith(createBlock(BLOCK_TYPES.TEXT));
+  course.scorm = { passingScore: 150 };
+  assert.ok(validateCourseForExport(course).some(i => i.messageKey === "validation.invalid_passing_score"));
+
+  course.scorm = { completionTrigger: "on_unknown_thing" };
+  assert.ok(validateCourseForExport(course).some(i => i.messageKey === "validation.invalid_completion_trigger"));
+
+  course.scorm = { passingScore: 70, completionTrigger: "on_quiz_pass" };
+  assert.deepStrictEqual(validateCourseForExport(course), []);
+});
+
+test("Fehler stehen vor Warnungen in der Ergebnisliste", () => {
+  const course = createCourse("X");
+  addChapter(course, createChapter("Leer 1")); // -> warning, wird zuerst erzeugt
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.options = ["nur eine", "", "", ""];
+  const ch2 = createChapter("Kapitel mit Fehler");
+  addBlock(ch2, quiz);
+  addChapter(course, ch2); // -> error, entsteht NACH der Warnung
+
+  const issues = validateCourseForExport(course);
+  const lastErrorIdx  = issues.map(i => i.severity).lastIndexOf(SEVERITY.ERROR);
+  const firstWarnIdx  = issues.map(i => i.severity).indexOf(SEVERITY.WARNING);
+  assert.ok(lastErrorIdx !== -1 && firstWarnIdx !== -1, "Testaufbau sollte beide Schweregrade erzeugen");
+  assert.ok(lastErrorIdx < firstWarnIdx, "trotz späterer Entstehung muss der Fehler vor der Warnung stehen");
+});

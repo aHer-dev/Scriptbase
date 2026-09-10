@@ -1,0 +1,132 @@
+/**
+ * core/validation.js – Export-Validierung
+ * ==========================================
+ * Schritt 12, Prüfkriterium: "Eine ungültige bewertete Frage verhindert
+ * die Freigabe und lässt sich direkt aus der Meldung bearbeiten." Prüft
+ * einen Kurs VOR dem Export auf fehlende Assets, ungültige bewertete
+ * Fragen, leere Kapitel und ungültige SCORM-Einstellungen - jeder Befund
+ * ist an ein konkretes Kapitel und (wo zutreffend) einen konkreten Block
+ * verknüpft, damit die aufrufende UI (exporter/exporter.js) direkt dorthin
+ * springen kann (editor/selection.js#selectBlock()).
+ *
+ * "unerreichbare Kapitel": ScriptBase hat noch keine Verzweigungen (das ist
+ * Schritt 14 - "Fallentscheidungen mit stabilen Ziel-IDs") - jedes Kapitel
+ * ist über Ablaufübersicht/Fuß-Navigation immer erreichbar. Bewusste,
+ * dokumentierte Auslegung für den aktuellen Funktionsumfang: ein Kapitel
+ * OHNE jeden Block gilt als Inhaltslücke und wird gemeldet, echte
+ * Erreichbarkeits-Prüfung folgt, sobald es Verzweigungsziele gibt.
+ *
+ * Bewusst reine Funktionen ohne Browser-Abhängigkeit (kein i18n.js-Import,
+ * wie core/templates.js/core/chapter.js/core/course.js) - Meldungstexte
+ * kommen daher als Schlüssel + Parameter zurück, nicht als fertiger Satz;
+ * die aufrufende UI übersetzt sie mit t().
+ *
+ * Abhängigkeiten: keine
+ */
+
+export const SEVERITY = Object.freeze({ ERROR: "error", WARNING: "warning" });
+
+function stripTags(html) {
+  return String(html ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+}
+
+function issue(severity, messageKey, params, chapter, block) {
+  return {
+    severity,
+    messageKey,
+    params: params || {},
+    chapterId: chapter?.id ?? null,
+    chapterTitle: chapter?.title ?? null,
+    blockId: block?.id ?? null,
+    blockType: block?.type ?? null,
+  };
+}
+
+/**
+ * @param {object} course
+ * @returns {Array<object>} Befunde, schwerste zuerst (error vor warning)
+ */
+export function validateCourseForExport(course) {
+  const issues = [];
+
+  if (!course || !course.chapters || course.chapters.length === 0) {
+    issues.push(issue(SEVERITY.ERROR, "validation.no_chapters", {}, null, null));
+    return issues;
+  }
+
+  course.chapters.forEach(chapter => {
+    const blocks = chapter.blocks || [];
+
+    if (blocks.length === 0) {
+      issues.push(issue(SEVERITY.WARNING, "validation.empty_chapter", { title: chapter.title }, chapter, null));
+      return;
+    }
+
+    blocks.forEach(block => {
+      switch (block.type) {
+        case "quiz":
+        case "quiz_multi": {
+          if (!stripTags(block.question)) {
+            issues.push(issue(SEVERITY.ERROR, "validation.quiz_no_question", { title: chapter.title }, chapter, block));
+          }
+          const filled = (block.options || []).filter(o => stripTags(o));
+          if (filled.length < 2) {
+            issues.push(issue(SEVERITY.ERROR, "validation.quiz_too_few_options", { title: chapter.title }, chapter, block));
+          }
+          break;
+        }
+        case "true_false": {
+          if (!stripTags(block.statement)) {
+            issues.push(issue(SEVERITY.ERROR, "validation.true_false_empty", { title: chapter.title }, chapter, block));
+          }
+          break;
+        }
+        case "luecke": {
+          if (!stripTags(block.text) || !(block.blanks || []).some(b => stripTags(b))) {
+            issues.push(issue(SEVERITY.ERROR, "validation.luecke_incomplete", { title: chapter.title }, chapter, block));
+          }
+          break;
+        }
+        case "zuordnung": {
+          const complete = (block.pairs || []).filter(p => stripTags(p?.left) && stripTags(p?.right));
+          if (complete.length < 2) {
+            issues.push(issue(SEVERITY.ERROR, "validation.zuordnung_too_few_pairs", { title: chapter.title }, chapter, block));
+          }
+          break;
+        }
+        case "hotspot": {
+          if (!block.src) {
+            issues.push(issue(SEVERITY.ERROR, "validation.hotspot_no_image", { title: chapter.title }, chapter, block));
+          } else if (!(block.hotspots || []).length) {
+            issues.push(issue(SEVERITY.ERROR, "validation.hotspot_no_marks", { title: chapter.title }, chapter, block));
+          }
+          break;
+        }
+        case "image": {
+          if (!block.src) {
+            issues.push(issue(SEVERITY.WARNING, "validation.image_missing_src", { title: chapter.title }, chapter, block));
+          }
+          break;
+        }
+      }
+    });
+  });
+
+  if (course.scorm) {
+    const { passingScore, completionTrigger } = course.scorm;
+    if (passingScore != null && (typeof passingScore !== "number" || passingScore < 0 || passingScore > 100)) {
+      issues.push(issue(SEVERITY.ERROR, "validation.invalid_passing_score", { value: String(passingScore) }, null, null));
+    }
+    const KNOWN_TRIGGERS = ["on_page_load", "on_last_page", "on_quiz_pass"];
+    if (completionTrigger != null && !KNOWN_TRIGGERS.includes(completionTrigger)) {
+      issues.push(issue(SEVERITY.ERROR, "validation.invalid_completion_trigger", { value: String(completionTrigger) }, null, null));
+    }
+  }
+
+  // Fehler vor Hinweisen - die dringlichsten Befunde zuerst sichtbar.
+  return issues.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === SEVERITY.ERROR ? -1 : 1));
+}
+
+export function hasBlockingErrors(issues) {
+  return issues.some(i => i.severity === SEVERITY.ERROR);
+}

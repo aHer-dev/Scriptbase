@@ -22,6 +22,8 @@ import { READER_RUNTIME_JS } from "./reader-runtime.js";
 import { generateWebCSS } from "../design/renderer.js";
 import { escapeHTML, slugify } from "../core/utils.js";
 import { buildZip } from "./zip-builder.js";
+import { extractCourseAssetsForExport } from "../storage/assets.js";
+import { flushPendingEdits } from "../flush-pending.js";
 import { t } from "../i18n.js";
 
 export function initWebExportButton(button) {
@@ -31,10 +33,9 @@ export function initWebExportButton(button) {
 // ── Export orchestrieren ──────────────────────────────────────────────
 
 async function runWebExport() {
-  if (document.activeElement && document.activeElement !== document.body) {
-    document.activeElement.blur();
-    await new Promise(r => setTimeout(r, 50));
-  }
+  // Pending contenteditable-Änderungen + ausstehende Speicherung übernehmen,
+  // bevor wir den State lesen (Schritt 06).
+  await flushPendingEdits();
 
   const course = State.getCourse();
   if (!course) { alert("Kein Kurs zum Exportieren."); return; }
@@ -42,7 +43,15 @@ async function runWebExport() {
 
   const courseSlug = slugify(course.title || "kurs") || "kurs";
 
-  const pages = course.chapters.map((ch, i) => {
+  // Bild-Assets zu echten Paketdateien aufloesen, wie beim SCORM-Export
+  // (Schritt 05) - sonst blieben asset:<id>-Referenzen als kaputte <img src>
+  // im statischen Export stehen.
+  // Web-Export bleibt mehrseitig (pages/*.html) - anders als der SCORM-Export
+  // (Schritt 07, index.html im Paket-Wurzelverzeichnis) braucht es weiterhin
+  // den "../"-Präfix zu assets/.
+  const { course: resolvedCourse, assetFiles } = await extractCourseAssetsForExport(course, { pathPrefix: "../" });
+
+  const pages = resolvedCourse.chapters.map((ch, i) => {
     const slug = slugify(ch.title) || "kapitel";
     const filename = `${String(i + 1).padStart(2, "0")}_${slug}.html`;
     return {
@@ -53,14 +62,14 @@ async function runWebExport() {
     };
   });
 
-  const files = {};
+  const files = { ...assetFiles };
 
   pages.forEach((p, i) => {
-    files[p.href] = chapterPageHTML(course, p.chapter, pages, i, courseSlug);
+    files[p.href] = chapterPageHTML(resolvedCourse, p.chapter, pages, i, courseSlug);
   });
 
-  files["index.html"]       = indexPageHTML(course, pages, courseSlug);
-  files["shared/style.css"] = generateWebCSS(course);
+  files["index.html"]       = indexPageHTML(resolvedCourse, pages, courseSlug);
+  files["shared/style.css"] = generateWebCSS(resolvedCourse);
   files["shared/quiz.js"]   = QUIZ_RUNTIME_JS;
   files["shared/reader.js"] = READER_RUNTIME_JS;
 

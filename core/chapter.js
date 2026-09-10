@@ -15,7 +15,7 @@
  * Abhängigkeiten: core/utils.js, core/block-types.js
  */
 
-import { uid, now } from "./utils.js";
+import { uid, now, deepClone } from "./utils.js";
 import { isValidBlockType } from "./block-types.js";
 
 /**
@@ -123,4 +123,22 @@ export function moveBlock(chapter, blockId, delta) {
   const [block] = chapter.blocks.splice(idx, 1);
   chapter.blocks.splice(newIdx, 0, block);
   chapter.updatedAt = now();
+}
+
+/**
+ * Dupliziert einen Block direkt hinter dem Original - eigene, frische ID
+ * (sonst wären beide "derselbe" Block für jeden Code, der über die ID
+ * identifiziert, z.B. Undo-Verlauf oder SCORM-Interaktions-IDs).
+ * @param {object} chapter
+ * @param {string} blockId
+ * @returns {object|null} der neue Block, oder null wenn nicht gefunden
+ */
+export function duplicateBlock(chapter, blockId) {
+  const idx = chapter.blocks.findIndex(b => b.id === blockId);
+  if (idx === -1) return null;
+  const copy = deepClone(chapter.blocks[idx]);
+  copy.id = uid("block");
+  chapter.blocks.splice(idx + 1, 0, copy);
+  chapter.updatedAt = now();
+  return copy;
 }

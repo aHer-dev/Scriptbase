@@ -16,7 +16,8 @@ import { ALL_BLOCK_TYPES } from "../core/block-types.js";
 import { applyPreview } from "./renderer.js";
 import { DESIGN } from "../config.js";
 import { addBlockToActiveChapter } from "../editor/editor.js";
-import { t } from "../i18n.js";
+import { getPaperStyle, setPaperStyle } from "./paper-style.js";
+import { t, getLanguage, setLanguage } from "../i18n.js";
 
 // ── Hilfsfunktion: Editor-Variablen für dunkle Themes ─────────────
 function darkEditor({ accent, accentGlow, accentSoft, bg, bgGrad, text, textMuted, blob1, blob2, blob3 }) {
@@ -86,6 +87,58 @@ function lightEditor({ accent, accentGlow, accentSoft, bg, bgGrad, text, textMut
 
 // ── Theme-Definitionen ─────────────────────────────────────────────
 export const THEMES = {
+
+  anatomie: {
+    name: "Anatomie",
+    emoji: "🩺",
+    dark: darkEditor({
+      accent:      "#5b9bd5",
+      accentGlow:  "rgba(91,155,213,0.38)",
+      accentSoft:  "rgba(91,155,213,0.14)",
+      bg:          "#0b1220",
+      bgGrad:      "linear-gradient(145deg,#0b1220 0%,#101c30 60%,#080e18 100%)",
+      text:        "#e6edf6",
+      textMuted:   "rgba(230,237,246,0.42)",
+      blob1:       "rgba(91,155,213,0.18)",
+      blob2:       "rgba(30,91,138,0.12)",
+      blob3:       "rgba(140,190,230,0.10)",
+    }),
+    light: lightEditor({
+      accent:      "#1e5b8a",
+      accentGlow:  "rgba(30,91,138,0.26)",
+      accentSoft:  "rgba(30,91,138,0.10)",
+      bg:          "#f6f9fc",
+      bgGrad:      "linear-gradient(145deg,#f6f9fc,#eef4fa,#f8fbfd)",
+      text:        "#222222",
+      textMuted:   "rgba(34,34,34,0.50)",
+      blob1:       "rgba(30,91,138,0.08)",
+      blob2:       "rgba(70,130,180,0.05)",
+      blob3:       "rgba(140,190,230,0.06)",
+    }),
+    // Die -bg-Werte sind bewusst rgba und nicht die Pastelltoene der
+    // Vorlage: dieselbe Variable faerbt auch die Boxen im dunklen Editor,
+    // wo ein deckendes #fff8dc den Text unlesbar macht. Ueber dem weissen
+    // --cf-bg des Exports ergeben die Tints genau die Vorlagenfarben.
+    vars: {
+      "--cf-primary":     "#1e5b8a",
+      "--cf-bg":          "#ffffff",
+      "--cf-text":        "#222222",
+      "--cf-merke":       "#d4a017",
+      "--cf-merke-bg":    "rgba(212,160,23,0.13)",
+      "--cf-klinik":      "#a13d3d",
+      "--cf-klinik-bg":   "rgba(161,61,61,0.10)",
+      "--cf-tipp":        "#2c7a5b",
+      "--cf-tipp-bg":     "rgba(44,122,91,0.11)",
+      "--cf-quiz":        "#6b4d8f",
+      "--cf-quiz-bg":     "rgba(107,77,143,0.09)",
+      "--cf-nav-bg":      "#1e5b8a",
+      "--cf-nav-text":    "#ffffff",
+      "--cf-font":        "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif",
+      "--cf-font-size":   "16px",
+      "--cf-line-height": "1.6",
+      "--cf-max-width":   "880px",
+    },
+  },
 
   akademie: {
     name: "Akademie",
@@ -441,25 +494,35 @@ export function getAllThemes() {
   return Object.entries(THEMES).map(([id, t]) => ({ id, ...t }));
 }
 
-// ── Panel-Rendering (rechte Spalte) ────────────────────────────────
+// ── Panel-Rendering (rechte Spalte, Reiter „Einfügen") ─────────────
 
 /**
- * Initialisiert das rechte Panel.
+ * Initialisiert die Block-Palette ("Einfügen"-Reiter des rechten Panels).
+ * Hängt hier (statt in ui/tabs.js) auch applyPreview() an State/Mode -
+ * das ist unabhängig vom Reiter selbst nötig und lief historisch immer
+ * schon an dieser Stelle im App-Start.
  * @param {HTMLElement} el
  */
-export function initDesignPanel(el) {
+export function initInsertPalette(el) {
   const groups = [
     { key: "inhalt",      label: () => t('editor.group.inhalt') },
     { key: "lernbox",     label: () => t('editor.group.lernbox') },
     { key: "interaktion", label: () => t('editor.group.interaktion') },
   ];
 
-  el.innerHTML = groups.map(g => `
-    <div class="panel-section">
-      <h3>${g.label()}</h3>
-      <div class="block-palette" data-group="${g.key}"></div>
+  el.innerHTML = `
+    <div class="panel-search">
+      <input type="search" id="insert-search" class="panel-search-input"
+             placeholder="${t('panel.insert.search_placeholder')}" aria-label="${t('panel.insert.search_placeholder')}">
     </div>
-  `).join("");
+    ${groups.map(g => `
+      <div class="panel-section" data-group-section="${g.key}">
+        <h3>${g.label()}</h3>
+        <div class="block-palette" data-group="${g.key}"></div>
+      </div>
+    `).join("")}
+    <p class="page-hint panel-search-empty" hidden>${t('panel.insert.search_empty')}</p>
+  `;
 
   groups.forEach(g => {
     const palette = el.querySelector(`[data-group="${g.key}"]`);
@@ -468,6 +531,7 @@ export function initDesignPanel(el) {
       const btn = document.createElement("button");
       btn.className = "btn btn-small";
       btn.title     = label;
+      btn.dataset.searchLabel = label.toLowerCase();
       btn.innerHTML = `<i data-lucide="${b.icon}" class="lucide-icon"></i>${label}`;
       btn.addEventListener("click", () => addBlockToActiveChapter(b.type));
       palette.appendChild(btn);
@@ -475,6 +539,162 @@ export function initDesignPanel(el) {
   });
   window.lucide?.createIcons();
 
+  // Suche (Schritt 10): rein clientseitiger Filter über die bereits
+  // gerenderten Buttons, keine erneute Kurs-Abfrage nötig.
+  const searchInput = el.querySelector("#insert-search");
+  const emptyHint = el.querySelector(".panel-search-empty");
+  searchInput.addEventListener("input", () => {
+    const q = searchInput.value.trim().toLowerCase();
+    let anyVisible = false;
+    groups.forEach(g => {
+      const section = el.querySelector(`[data-group-section="${g.key}"]`);
+      let groupHasMatch = false;
+      section.querySelectorAll(".block-palette .btn").forEach(btn => {
+        const match = !q || btn.dataset.searchLabel.includes(q);
+        btn.hidden = !match;
+        if (match) groupHasMatch = true;
+      });
+      section.hidden = !groupHasMatch;
+      if (groupHasMatch) anyVisible = true;
+    });
+    emptyHint.hidden = anyVisible;
+  });
+
   State.subscribe(() => applyPreview());
   State.subscribeMode(() => applyPreview());
+}
+
+// ── Panel-Rendering (rechte Spalte, Reiter „Gestaltung") ───────────
+
+/**
+ * Initialisiert den Gestaltung-Reiter: Theme, Seiten-Stil, Canvas-Breite,
+ * Schriftgröße, Sprache, Dark/Light-Modus - vormals ein separates
+ * schwebendes Options-Panel (app.js), jetzt fester Teil der Panel-Reiter
+ * (Schritt 09: Topbar reduziert, rechte Seite in drei Reiter gegliedert).
+ * @param {HTMLElement} el
+ */
+export function initGestaltungPanel(el) {
+  const savedWidth    = parseInt(localStorage.getItem("canvasWidth")    || "880");
+  const savedFontSize = parseInt(localStorage.getItem("editorFontSize") || "14");
+  const lang = getLanguage();
+
+  el.innerHTML = `
+    <div class="panel-section">
+      <h3>${t('app.settings_theme')}</h3>
+      <div class="theme-grid" id="options-theme-grid"></div>
+    </div>
+    <div class="panel-section">
+      <h3>${t('app.settings_mode')}</h3>
+      <div class="mode-toggle-row">
+        <button class="btn btn-small" id="opt-mode-toggle"></button>
+      </div>
+    </div>
+    <div class="panel-section">
+      <h3>${t('app.settings_paper_style')}</h3>
+      <div class="paper-style-toggle" id="paper-style-toggle">
+        <button class="paper-style-btn" data-style="card">
+          <i data-lucide="layers" class="lucide-icon"></i>${t('app.settings_card')}
+        </button>
+        <button class="paper-style-btn" data-style="flat">
+          <i data-lucide="layout-template" class="lucide-icon"></i>${t('app.settings_flat')}
+        </button>
+      </div>
+    </div>
+    <div class="panel-section">
+      <h3>${t('app.settings_layout')}</h3>
+      <div class="layout-slider-row">
+        <div>
+          <div class="layout-slider-label">
+            ${t('app.settings_canvas_width')}
+            <span id="opt-width-val">${savedWidth}px</span>
+          </div>
+          <input type="range" class="layout-range" id="opt-width"
+                 min="560" max="1200" step="20" value="${savedWidth}">
+        </div>
+        <div>
+          <div class="layout-slider-label">
+            ${t('app.settings_font_size')}
+            <span id="opt-font-val">${savedFontSize}px</span>
+          </div>
+          <input type="range" class="layout-range" id="opt-font"
+                 min="12" max="18" step="1" value="${savedFontSize}">
+        </div>
+      </div>
+    </div>
+    <div class="panel-section">
+      <h3>${t('app.settings_language')}</h3>
+      <div class="language-toggle">
+        <button class="lang-btn${lang === 'de' ? ' lang-btn--active' : ''}" data-lang="de">DE</button>
+        <button class="lang-btn${lang === 'en' ? ' lang-btn--active' : ''}" data-lang="en">EN</button>
+        <button class="lang-btn${lang === 'et' ? ' lang-btn--active' : ''}" data-lang="et">ET</button>
+      </div>
+    </div>
+  `;
+
+  function renderThemes() {
+    const grid = el.querySelector("#options-theme-grid");
+    if (!grid) return;
+    const course = State.getCourse();
+    const current = course?.design?.theme ?? "akademie";
+    grid.innerHTML = getAllThemes().map(th => `
+      <button class="theme-card ${th.id === current ? "theme-card--active" : ""}"
+              data-theme="${th.id}">
+        <span class="theme-card-swatch" style="background:${th.vars["--cf-primary"]}"></span>
+        <span class="theme-card-label">${th.emoji} ${th.name}</span>
+      </button>
+    `).join("");
+    grid.querySelectorAll(".theme-card").forEach(btn => {
+      btn.addEventListener("click", () => {
+        State.update(c => { c.design.theme = btn.dataset.theme; });
+      });
+    });
+  }
+  renderThemes();
+  State.subscribe(renderThemes);
+
+  // Dark/Light-Modus (vormals eigener Topbar-Button)
+  const modeBtn = el.querySelector("#opt-mode-toggle");
+  function syncModeBtn(mode) {
+    modeBtn.innerHTML = mode === "dark"
+      ? `<i data-lucide="sun" class="lucide-icon"></i> ${t('app.mode_light')}`
+      : `<i data-lucide="moon" class="lucide-icon"></i> ${t('app.mode_dark')}`;
+    window.lucide?.createIcons({ nodes: [modeBtn] });
+  }
+  syncModeBtn(State.getMode());
+  State.subscribeMode(syncModeBtn);
+  modeBtn.addEventListener("click", () => {
+    State.setMode(State.getMode() === "dark" ? "light" : "dark");
+  });
+
+  // Seiten-Stil
+  function syncPaperBtns() {
+    el.querySelectorAll(".paper-style-btn").forEach(b =>
+      b.classList.toggle("active", b.dataset.style === getPaperStyle())
+    );
+  }
+  el.querySelectorAll(".paper-style-btn").forEach(btn => {
+    btn.addEventListener("click", () => { setPaperStyle(btn.dataset.style); syncPaperBtns(); });
+  });
+  syncPaperBtns();
+
+  // Sprache
+  el.querySelectorAll(".lang-btn").forEach(btn => {
+    btn.addEventListener("click", () => setLanguage(btn.dataset.lang));
+  });
+
+  // Canvas-Breite / Schriftgröße
+  el.querySelector("#opt-width").addEventListener("input", e => {
+    const v = parseInt(e.target.value);
+    el.querySelector("#opt-width-val").textContent = v + "px";
+    document.documentElement.style.setProperty("--ed-canvas-width", v + "px");
+    localStorage.setItem("canvasWidth", v);
+  });
+  el.querySelector("#opt-font").addEventListener("input", e => {
+    const v = parseInt(e.target.value);
+    el.querySelector("#opt-font-val").textContent = v + "px";
+    document.documentElement.style.setProperty("--ed-base-size", v + "px");
+    localStorage.setItem("editorFontSize", v);
+  });
+
+  window.lucide?.createIcons({ nodes: [el] });
 }

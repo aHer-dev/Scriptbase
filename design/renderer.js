@@ -117,7 +117,43 @@ body {
   padding: 32px;
 }
 
-h1, h2, h3 { color: var(--cf-primary); }
+/* ── Ueberschriften ────────────────────────────────────────────────
+   Geometrie aus der Vorlage: h1 mit Unterstrich, h2 mit Balken links.
+   h3/h4/strong mischen die Themefarbe ins Dunkle, statt fest #2c4a6b zu
+   setzen - sonst kollidiert ein warmes Theme mit dem blauen Restton. */
+h1 {
+  color: var(--cf-primary);
+  border-bottom: 3px solid var(--cf-primary);
+  padding-bottom: 8px;
+  font-size: 1.8em;
+  margin-top: 0;
+}
+h2 {
+  color: var(--cf-primary);
+  border-left: 5px solid var(--cf-primary);
+  padding-left: 10px;
+  font-size: 1.35em;
+  margin-top: 1.6em;
+}
+h3 { color: color-mix(in srgb, var(--cf-primary) 75%, var(--cf-ink, #101820)); font-size: 1.12em; margin-top: 1.3em; }
+h4 { color: color-mix(in srgb, var(--cf-primary) 32%, var(--cf-ink, #101820)); font-size: 1em;    margin-top: 1em; }
+strong { color: color-mix(in srgb, var(--cf-primary) 55%, var(--cf-ink, #101820)); }
+
+/* Seitenelemente tragen die Balken nicht mit - sie sind kein Fliesstext */
+.cf-hero-title, .cf-toc-title, .sb-index-title {
+  border: none;
+  padding-left: 0;
+  padding-bottom: 0;
+}
+.cf-toc-title { color: var(--cf-text); font-size: 1.15em; margin-top: 0; }
+/* Der Kapiteltitel eroeffnet die Seite, also wie ein h1 mit Unterstrich */
+.cf-chapter-title {
+  color: var(--cf-primary);
+  border-left: none;
+  border-bottom: 3px solid var(--cf-primary);
+  padding: 0 0 8px;
+  font-size: 1.8em;
+}
 
 img { max-width: 100%; height: auto; }
 
@@ -147,6 +183,11 @@ iframe { max-width: 100%; }
   margin-bottom: 6px;
   font-weight: 700;
 }
+/* Der Titel traegt die Boxfarbe, nicht die aus der strong-Regel oben */
+.atm-merke       > strong:first-child { color: color-mix(in srgb, var(--cf-merke) 68%, #1a1400); }
+.atm-tipp        > strong:first-child { color: color-mix(in srgb, var(--cf-tipp)  75%, #001208); }
+.atm-quiz        > strong:first-child { color: var(--cf-quiz); }
+.atm-aufgabe     > strong:first-child { color: var(--cf-aufgabe, var(--cf-tipp)); }
 
 /* Klinik: Titel-Überschrift aus der Referenz */
 .atm-klinik > strong:first-child, .atm-klinik > h4:first-child {
@@ -237,8 +278,8 @@ iframe { max-width: 100%; }
 .atm-muskel dl {
   margin: 0;
   display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: 5px 12px;
+  grid-template-columns: 130px 1fr;
+  gap: 4px 12px;
 }
 .atm-muskel dt { font-weight: 600; color: #2c4a6b; }
 .atm-muskel dd { margin: 0; }
@@ -279,8 +320,9 @@ details.atm-loesung[open] summary { margin-bottom: 8px; padding-bottom: 6px; bor
 .sb-video iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; }
 
 /* ── Quiz-Blöcke ─────────────────────────────────────────────────── */
-.sb-quiz { border-left: 4px solid var(--cf-quiz); background: var(--cf-quiz-bg); padding: 16px 20px; margin: 16px 0; border-radius: 0 8px 8px 0; }
-.sb-q { margin: 0 0 14px; font-weight: 600; }
+/* Selbsttest als umrandete Karte wie in der Vorlage, nicht als Randstreifen */
+.sb-quiz { border: 2px solid var(--cf-quiz); background: var(--cf-quiz-bg); padding: 16px 20px; margin: 24px 0; border-radius: 8px; }
+.sb-q { margin: 0 0 14px; font-weight: 600; color: color-mix(in srgb, var(--cf-primary) 60%, var(--cf-ink, #101820)); }
 .sb-opts { display: flex; flex-direction: column; gap: 8px; }
 .sb-opt {
   text-align: left; padding: 10px 14px;
@@ -518,6 +560,9 @@ const READER_CSS = `
 .sb-dark {
   --cf-bg:        #0f1117;
   --cf-text:      #dde1ec;
+  /* Ueberschriften und strong mischen gegen --cf-ink. Auf dunklem Grund
+     muss das aufhellen statt abdunkeln, sonst verschwindet der Text. */
+  --cf-ink:       #eef2f8;
   --cf-nav-bg:    #141620;
   --cf-nav-text:  #dde1ec;
   --cf-merke-bg:  rgba(59,130,246,0.12);
@@ -525,6 +570,34 @@ const READER_CSS = `
   --cf-tipp-bg:   rgba(245,158,11,0.12);
   --cf-quiz-bg:   rgba(139,92,246,0.12);
 }
+
+/* Auf dunklem Grund traegt --cf-primary zu wenig Kontrast fuer
+   Ueberschrift und Unterstrich - beide werden aufgehellt. */
+.sb-dark h1, .sb-dark h2, .sb-dark .cf-chapter-title {
+  color: color-mix(in srgb, var(--cf-primary) 62%, #ffffff);
+  border-color: color-mix(in srgb, var(--cf-primary) 62%, #ffffff);
+}
+
+/* Die semantisch fixierten Boxen bleiben auch im Dark Mode hell.
+   Ihr Text muss deshalb dunkel bleiben, sonst steht Hell auf Hell. */
+.sb-dark .atm-lernziele, .sb-dark .atm-eselsbruecke,
+.sb-dark .atm-info,      .sb-dark .atm-reflexion,
+.sb-dark .atm-muskel {
+  color: #1c2530;
+}
+.sb-dark .atm-lernziele strong, .sb-dark .atm-eselsbruecke strong,
+.sb-dark .atm-info strong,      .sb-dark .atm-reflexion strong,
+.sb-dark .atm-muskel strong {
+  color: #1e3a5b;
+}
+/* Die Tabelle hat keine eigene Flaeche, ihre Zellen bleiben also hell
+   auf dunklem Grund. Nur der Zebraton muss sich umdrehen. */
+.sb-dark table.atm-tabelle tr:nth-child(even) td { background: rgba(255,255,255,0.045); }
+/* Die Titelzeile behaelt ihre Boxfarbe (schlaegt die Regel darueber) */
+.sb-dark .atm-lernziele    > strong:first-child { color: #2c7a5b; }
+.sb-dark .atm-eselsbruecke > strong:first-child { color: #8a6a0a; }
+.sb-dark .atm-info         > strong:first-child { color: #2c5a8a; }
+.sb-dark .atm-reflexion    > strong:first-child { color: #2c5a8a; }
 
 /* ── Light Mode overrides (helle Hintergrundfarben) ── */
 .sb-light {

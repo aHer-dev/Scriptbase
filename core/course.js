@@ -8,8 +8,8 @@
  * Abhängigkeiten: config.js, core/utils.js
  */
 
-import { APP } from "../config.js";
-import { uid, now } from "./utils.js";
+import { APP, DESIGN } from "../config.js";
+import { uid, now, deepClone } from "./utils.js";
 
 /**
  * Erstellt einen neuen, leeren Kurs.
@@ -27,7 +27,7 @@ export function createCourse(title = "Neuer Kurs") {
     updatedAt: now(),
     chapters: [],
     design: {
-      theme: "akademie",
+      theme: DESIGN.defaultTheme,
       overrides: {},         // CSS-Variablen-Überschreibungen, z.B. { "--cf-merke": "#abc" }
     },
     scorm: {},               // Override-Werte für config.js SCORM
@@ -105,6 +105,47 @@ export function updateChapter(course, chapterId, patch) {
  */
 export function renameChapter(course, chapterId, newTitle) {
   return updateChapter(course, chapterId, { title: newTitle });
+}
+
+/**
+ * Verschiebt ein Kapitel um delta Positionen (negativ = nach oben) - die
+ * tastaturbediente Alternative zum Umsortieren per Drag&Drop im Sidebar.
+ * @param {object} course
+ * @param {string} chapterId
+ * @param {number} delta
+ */
+export function moveChapter(course, chapterId, delta) {
+  const idx = course.chapters.findIndex(ch => ch.id === chapterId);
+  if (idx === -1) return;
+  const newIdx = Math.max(0, Math.min(course.chapters.length - 1, idx + delta));
+  if (newIdx === idx) return;
+  const [chapter] = course.chapters.splice(idx, 1);
+  course.chapters.splice(newIdx, 0, chapter);
+  renumberChapters(course);
+  course.updatedAt = now();
+}
+
+/**
+ * Dupliziert ein Kapitel direkt dahinter, inklusive aller Blöcke - Kapitel
+ * UND jeder einzelne Block bekommen frische IDs (sonst wären Duplikat und
+ * Original für IDbasierten Code, z.B. SCORM-Interaktions-IDs oder den
+ * Undo-Verlauf, "derselbe" Block/dasselbe Kapitel).
+ * @param {object} course
+ * @param {string} chapterId
+ * @returns {object|null} das neue Kapitel, oder null wenn nicht gefunden
+ */
+export function duplicateChapter(course, chapterId) {
+  const idx = course.chapters.findIndex(ch => ch.id === chapterId);
+  if (idx === -1) return null;
+  const copy = deepClone(course.chapters[idx]);
+  copy.id = uid("chapter");
+  copy.blocks = copy.blocks.map(b => ({ ...b, id: uid("block") }));
+  copy.createdAt = now();
+  copy.updatedAt = now();
+  course.chapters.splice(idx + 1, 0, copy);
+  renumberChapters(course);
+  course.updatedAt = now();
+  return copy;
 }
 
 /**

@@ -1,0 +1,219 @@
+/**
+ * content/sanitize.js – zentrale HTML-/URL-Bereinigung
+ * =========================================================
+ * Einzige Stelle, die Kursinhalte von gefährlichem HTML befreit: Event-
+ * Attribute (onerror, onclick, ...), gefährliche URL-Protokolle
+ * (javascript:, data:text/html, ...) und alles ausserhalb einer engen
+ * Rich-Text-Positivliste. Wird an allen Ein-/Ausgängen aufgerufen, die Block-
+ * Inhalte anfassen: Import (importer/importer.js), Einfügen/Paste
+ * (editor/blocks.js), Projekt laden (core/project-io.js), Editor-Rendering
+ * (editor/blocks.js) und Export (exporter/block-to-html.js).
+ *
+ * Nutzt DOMPurify (lokal vendort, siehe vendor/VERSIONS.md). DOMPurify
+ * braucht ein DOM: im Browser liefert vendor-loader.js#loadDOMPurify() ein
+ * fertiges window.DOMPurify, das per setDOMPurify() hier registriert wird
+ * (siehe app.js#initApp()); Tests registrieren stattdessen eine
+ * jsdom-gestuetzte Instanz (siehe tests/helpers/dompurify-node.js).
+ *
+ * Bewusst KEIN eigener HTML-Parser/Regex-Ansatz für die Bereinigung selbst -
+ * genau das ist die Klasse von Bug, die F01 verursacht hat (Regex erkennt
+ * keine verschachtelten/kodierten Attribute zuverlässig).
+ *
+ * Abhängigkeiten: core/utils.js (normalizeContent), core/block-types.js
+ */
+
+import { normalizeContent, deepClone } from "../core/utils.js";
+import { BLOCK_TYPES } from "../core/block-types.js";
+
+let purifyInstance = null;
+
+/** Registriert die zu verwendende DOMPurify-Instanz. Siehe Datei-Kommentar. */
+export function setDOMPurify(instance) {
+  purifyInstance = instance;
+}
+
+function getPurify() {
+  if (!purifyInstance) {
+    throw new Error(
+      "DOMPurify wurde nicht initialisiert - setDOMPurify() muss vor der ersten " +
+      "Sanitize-Nutzung aufgerufen werden (siehe app.js#initApp())."
+    );
+  }
+  return purifyInstance;
+}
+
+// Rich-Text-Policy: Formatierung erlaubt, Struktur/Skripte nicht.
+const RICH_TEXT_CONFIG = Object.freeze({
+  ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'u', 's', 'sub', 'sup',
+                 'ul', 'ol', 'li', 'a', 'code', 'blockquote', 'span'],
+  ALLOWED_ATTR: ['href', 'title'],
+  ALLOW_DATA_ATTR: false,
+  ALLOW_ARIA_ATTR: false,
+});
+
+const PLAIN_TEXT_CONFIG = Object.freeze({ ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
+
+/**
+ * Bereinigt Rich-Text-Inhalt (Blockinhalte, Fragen, Antworten, Captions, ...).
+ * Wendet zuerst die bestehende normalizeContent()-Rückwandlung an (siehe
+ * core/utils.js), damit als Text kodierte Formatierung nicht doppelt escaped wird.
+ * @param {*} raw
+ * @returns {string}
+ */
+export function sanitizeRichText(raw) {
+  const normalized = normalizeContent(String(raw ?? ""));
+  return getPurify().sanitize(normalized, RICH_TEXT_CONFIG);
+}
+
+/**
+ * Bereinigt reinen Text ohne jede Formatierung (Titel, Labels, Optionswerte).
+ * @param {*} raw
+ * @returns {string}
+ */
+export function sanitizePlainText(raw) {
+  return getPurify().sanitize(String(raw ?? ""), PLAIN_TEXT_CONFIG);
+}
+
+// Erlaubte Schemata für URL-Felder, die NICHT durch Rich-Text laufen
+// (block.src, Hotspot-Bilder, ...). Bewusst kein "javascript:", "vbscript:",
+// "data:text/html" o.ä. Relative Pfade/Fragmente sind erlaubt (Assets, Anker).
+// "blob:" ist zulässig, weil solche URLs nur innerhalb desselben
+// Browsing-Kontexts über URL.createObjectURL() entstehen können (siehe
+// storage/assets.js#getAssetObjectURL) - sie lassen sich nicht auf beliebige
+// externe Ziele fälschen. "asset:<id>" (siehe storage/assets.js) ist das
+// interne Verweisformat auf einen in IndexedDB gespeicherten Blob - die id
+// ist ein reiner Objektschlüssel (kein Dateipfad, keine URL-Semantik), daher
+// ungefährlich unabhängig vom genauen Inhalt. WICHTIG: sanitizeCourse() läuft
+// z.B. in importer/importer.js NACH der Asset-Umwandlung - würde sanitizeUrl()
+// "asset:" ablehnen, würde jede frisch umgewandelte Bildreferenz sofort
+// wieder auf "" zurückgesetzt.
+const SAFE_URL = /^(?:https?:\/\/|data:image\/|blob:|asset:|\.{0,2}\/|#)/i;
+
+/**
+ * Prüft/bereinigt eine URL, die direkt als Attribut verwendet wird.
+ * @param {*} raw
+ * @returns {string} die URL, oder "" bei gefährlichem/unbekanntem Schema
+ */
+export function sanitizeUrl(raw) {
+  const url = String(raw ?? "").trim();
+  if (!url) return "";
+  return SAFE_URL.test(url) ? url : "";
+}
+
+// ── Kursweite Bereinigung ────────────────────────────────────────────────
+
+/**
+ * Bereinigt ein ganzes Kursobjekt (alle Kapitel/Blöcke). Mutiert NICHT
+ * in-place - gibt eine bereinigte Kopie zurück, damit ein Aufrufer im
+ * Fehlerfall (z.B. Schema-Prüfung schlägt danach fehl) das Original behält.
+ *
+ * @param {object} course - sollte bereits validateCourse()-geprüft sein
+ * @returns {object}
+ */
+export function sanitizeCourse(course) {
+  const copy = deepClone(course);
+  (copy.chapters || []).forEach(chapter => {
+    if (typeof chapter.title === "string") chapter.title = sanitizePlainText(chapter.title);
+    (chapter.blocks || []).forEach(sanitizeBlockInPlace);
+  });
+  return copy;
+}
+
+function sanitizeBlockInPlace(block) {
+  switch (block.type) {
+    case BLOCK_TYPES.TEXT:
+    case BLOCK_TYPES.HEADING:
+    case BLOCK_TYPES.LERNZIELE:
+    case BLOCK_TYPES.MERKE:
+    case BLOCK_TYPES.ESELSBRUECKE:
+    case BLOCK_TYPES.TIPP:
+    case BLOCK_TYPES.REFLEXION:
+      if (block.content !== undefined) block.content = sanitizeRichText(block.content);
+      break;
+
+    case BLOCK_TYPES.IMAGE:
+      block.src = sanitizeUrl(block.src);
+      if (block.alt !== undefined) block.alt = sanitizePlainText(block.alt);
+      if (block.caption !== undefined) block.caption = sanitizeRichText(block.caption);
+      break;
+
+    case BLOCK_TYPES.YOUTUBE:
+      if (block.title !== undefined) block.title = sanitizePlainText(block.title);
+      // block.url durchläuft beim Export extractYoutubeId() (strenge Regex,
+      // gibt bei Nichttreffer null zurück) - der Rohwert landet nie im HTML.
+      break;
+
+    case BLOCK_TYPES.TABLE:
+      if (Array.isArray(block.rows)) {
+        block.rows = block.rows.map(row => (row || []).map(cell => sanitizeRichText(cell)));
+      }
+      break;
+
+    case BLOCK_TYPES.LIST:
+      if (Array.isArray(block.items)) block.items = block.items.map(sanitizeRichText);
+      break;
+
+    case BLOCK_TYPES.KLINIK:
+    case BLOCK_TYPES.INFO:
+      if (block.title !== undefined) block.title = sanitizePlainText(block.title);
+      if (block.content !== undefined) block.content = sanitizeRichText(block.content);
+      break;
+
+    case BLOCK_TYPES.AUFGABE:
+      if (block.content !== undefined) block.content = sanitizeRichText(block.content);
+      if (block.solution !== undefined) block.solution = sanitizeRichText(block.solution);
+      break;
+
+    case BLOCK_TYPES.MUSKEL:
+      ["name", "ursprung", "ansatz", "funktion", "innervation"].forEach(key => {
+        if (block[key] !== undefined) block[key] = sanitizeRichText(block[key]);
+      });
+      break;
+
+    case BLOCK_TYPES.QUIZ:
+    case BLOCK_TYPES.QUIZ_MULTI:
+      if (block.question !== undefined) block.question = sanitizeRichText(block.question);
+      if (Array.isArray(block.options)) block.options = block.options.map(sanitizeRichText);
+      break;
+
+    case BLOCK_TYPES.TRUE_FALSE:
+      if (block.statement !== undefined) block.statement = sanitizeRichText(block.statement);
+      break;
+
+    case BLOCK_TYPES.LUECKE:
+      if (block.text !== undefined) block.text = sanitizeRichText(block.text);
+      if (Array.isArray(block.blanks)) block.blanks = block.blanks.map(sanitizePlainText);
+      break;
+
+    case BLOCK_TYPES.ZUORDNUNG:
+      // "right" wird beim Export zusaetzlich mit stripHTML() auf reinen Text
+      // reduziert (Matching-Wert fuer <option>/data-correct) - hier trotzdem
+      // sanitizeRichText wie "left", damit Editor-Rendering und -Speichern
+      // (editor/blocks.js#onBlurSave) fuer beide Felder gleich behandelt werden.
+      if (Array.isArray(block.pairs)) {
+        block.pairs = block.pairs.map(p => ({
+          left: sanitizeRichText(p?.left),
+          right: sanitizeRichText(p?.right),
+        }));
+      }
+      break;
+
+    case BLOCK_TYPES.HOTSPOT:
+      if (block.question !== undefined) block.question = sanitizeRichText(block.question);
+      block.src = sanitizeUrl(block.src);
+      if (Array.isArray(block.hotspots)) {
+        block.hotspots = block.hotspots.map(hs => ({ ...hs, label: sanitizePlainText(hs?.label) }));
+      }
+      break;
+
+    case BLOCK_TYPES.CHECKLISTE:
+      // title wird im Editor contenteditable bearbeitet und beim Export ohne
+      // escapeHTML direkt eingesetzt (exporter/block-to-html.js#renderCheckliste)
+      // - genau wie items also Rich-Text, nicht Plain-Text.
+      if (block.title !== undefined) block.title = sanitizeRichText(block.title);
+      if (Array.isArray(block.items)) block.items = block.items.map(sanitizeRichText);
+      break;
+
+    // BLOCK_TYPES.DIVIDER: keine Textfelder.
+  }
+}

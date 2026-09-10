@@ -3,9 +3,19 @@
  * =================================================
  * Wandelt jeden Block-Typ in einen fertigen HTML-String um (für den Export).
  * Kein DOM, nur Strings. Wird von chapterToHTML() verwendet.
+ *
+ * Sicherheit (F01): jedes Feld, das roh in einen Tag-Body eingesetzt wird,
+ * läuft durch sanitizeRichText() (Formatierung erlaubt, Events/Skripte nicht).
+ * Das ist eine zweite, unabhängige Verteidigungslinie zusätzlich zur
+ * Bereinigung an den Eingängen (Import, Einfügen, Projekt laden) - siehe
+ * content/sanitize.js. Felder in HTML-ATTRIBUTEN (z.B. title="...") waren
+ * über attr() bereits korrekt escaped und bleiben unverändert; attr() schützt
+ * vor Escaping-Bruch, nicht vor gefährlichen URL-Schemata - dafür sanitizeUrl().
  */
 
-import { escapeHTML, normalizeContent } from "../core/utils.js";
+import { escapeHTML } from "../core/utils.js";
+import { sanitizeRichText, sanitizeUrl } from "../content/sanitize.js";
+import { effectiveImageAlt } from "../core/block-types.js";
 
 export function blockToHTML(block) {
   if (!block?.type) return "";
@@ -18,14 +28,14 @@ export function blockToHTML(block) {
     case "list":       return renderList(block);
     case "divider":      return `<hr>`;
     case "lernziele":    return renderLernziele(block);
-    case "merke":        return `<div class="atm-merke"><strong>Merke</strong>${normalizeContent(block.content || "")}</div>`;
-    case "eselsbruecke": return `<div class="atm-eselsbruecke"><strong>Eselsbrücke</strong>${normalizeContent(block.content || "")}</div>`;
+    case "merke":        return `<div class="atm-merke"><strong>Merke</strong>${sanitizeRichText(block.content || "")}</div>`;
+    case "eselsbruecke": return `<div class="atm-eselsbruecke"><strong>Eselsbrücke</strong>${sanitizeRichText(block.content || "")}</div>`;
     case "klinik":       return renderKlinik(block);
     case "info":         return renderInfoBox(block);
-    case "tipp":         return `<div class="atm-tipp"><strong>Tipp</strong>${normalizeContent(block.content || "")}</div>`;
+    case "tipp":         return `<div class="atm-tipp"><strong>Tipp</strong>${sanitizeRichText(block.content || "")}</div>`;
     case "aufgabe":      return renderAufgabe(block);
     case "muskel":       return renderMuskel(block);
-    case "reflexion":    return `<div class="atm-reflexion"><strong>Zur Reflexion</strong>${normalizeContent(block.content || "")}</div>`;
+    case "reflexion":    return `<div class="atm-reflexion"><strong>Zur Reflexion</strong>${sanitizeRichText(block.content || "")}</div>`;
     case "quiz":       return renderQuiz(block);
     case "quiz_multi": return renderQuizMulti(block);
     case "true_false": return renderTrueFalse(block);
@@ -40,20 +50,21 @@ export function blockToHTML(block) {
 // ── Inhalt ────────────────────────────────────────────────────────────
 
 function renderText(block) {
-  return block.content ? `<div class="sb-text">${normalizeContent(block.content)}</div>` : "";
+  return block.content ? `<div class="sb-text">${sanitizeRichText(block.content)}</div>` : "";
 }
 
 function renderHeading(block) {
   if (!block.content) return "";
   const tag = `h${block.level || 2}`;
-  return `<${tag}>${normalizeContent(block.content)}</${tag}>`;
+  return `<${tag}>${sanitizeRichText(block.content)}</${tag}>`;
 }
 
 function renderImage(block) {
-  if (!block.src) return "";
+  const src = sanitizeUrl(block.src);
+  if (!src) return "";
   const w     = block.width ? ` style="width:${block.width}%"` : "";
-  const cap   = block.caption ? `<figcaption>${block.caption}</figcaption>` : "";
-  return `<figure style="text-align:center"><img src="${attr(block.src)}" alt="${attr(block.alt || "")}"${w}>${cap}</figure>`;
+  const cap   = block.caption ? `<figcaption>${sanitizeRichText(block.caption)}</figcaption>` : "";
+  return `<figure style="text-align:center"><img src="${attr(src)}" alt="${attr(effectiveImageAlt(block))}"${w}>${cap}</figure>`;
 }
 
 function renderYoutube(block) {
@@ -66,7 +77,7 @@ function renderTable(block) {
   if (!block.rows?.length) return "";
   const rows = block.rows.map((row, ri) => {
     const tag   = ri === 0 ? "th" : "td";
-    const cells = (row || []).map(c => `<${tag}>${c || ""}</${tag}>`).join("");
+    const cells = (row || []).map(c => `<${tag}>${sanitizeRichText(c || "")}</${tag}>`).join("");
     return `<tr>${cells}</tr>`;
   });
   return `<table class="atm-tabelle">${rows.join("")}</table>`;
@@ -75,7 +86,7 @@ function renderTable(block) {
 function renderList(block) {
   if (!block.items?.length) return "";
   const tag   = block.ordered ? "ol" : "ul";
-  const items = block.items.map(i => `<li>${i || ""}</li>`).join("");
+  const items = block.items.map(i => `<li>${sanitizeRichText(i || "")}</li>`).join("");
   return `<${tag}>${items}</${tag}>`;
 }
 
@@ -83,28 +94,32 @@ function renderList(block) {
 
 function renderLernziele(block) {
   if (!block.content) return "";
-  return `<div class="atm-lernziele"><strong>Lernziele dieses Kapitels</strong>${normalizeContent(block.content)}</div>`;
+  return `<div class="atm-lernziele"><strong>Lernziele dieses Kapitels</strong>${sanitizeRichText(block.content)}</div>`;
 }
 
 function renderKlinik(block) {
-  const titel = block.title?.trim()
-    ? `<h4>Klinischer Bezug &mdash; ${escapeHTML(block.title)}</h4>`
+  // Ein importierter Titel bringt das "Klinischer Bezug" schon mit - ohne
+  // Abschneiden stuende es zweimal da.
+  const eigen = (block.title || "").trim()
+    .replace(/^klinischer\s+bezug\s*[—–-]*\s*/i, "");
+  const titel = eigen
+    ? `<h4>Klinischer Bezug &mdash; ${escapeHTML(eigen)}</h4>`
     : `<strong>Klinischer Bezug</strong>`;
-  return `<div class="atm-klinik">${titel}${normalizeContent(block.content || "")}</div>`;
+  return `<div class="atm-klinik">${titel}${sanitizeRichText(block.content || "")}</div>`;
 }
 
 function renderInfoBox(block) {
   const titel = block.title?.trim()
     ? `<h4>${escapeHTML(block.title)}</h4>`
     : `<strong>Info</strong>`;
-  return `<div class="atm-info">${titel}${normalizeContent(block.content || "")}</div>`;
+  return `<div class="atm-info">${titel}${sanitizeRichText(block.content || "")}</div>`;
 }
 
 function renderAufgabe(block) {
   const sol = block.solution?.trim()
-    ? `<details class="atm-loesung"><summary></summary><div>${normalizeContent(block.solution)}</div></details>`
+    ? `<details class="atm-loesung"><summary></summary><div>${sanitizeRichText(block.solution)}</div></details>`
     : "";
-  return `<div class="atm-aufgabe"><strong>Aufgabe</strong>${normalizeContent(block.content || "")}${sol}</div>`;
+  return `<div class="atm-aufgabe"><strong>Aufgabe</strong>${sanitizeRichText(block.content || "")}${sol}</div>`;
 }
 
 function renderMuskel(block) {
@@ -116,10 +131,10 @@ function renderMuskel(block) {
     ["Innervation", block.innervation],
   ]
     .filter(([, v]) => v?.trim())
-    .map(([k, v]) => `<dt>${k}</dt><dd>${normalizeContent(v)}</dd>`)
+    .map(([k, v]) => `<dt>${k}</dt><dd>${sanitizeRichText(v)}</dd>`)
     .join("");
   const name = block.name?.trim()
-    ? `<h4>${normalizeContent(block.name)}</h4>`
+    ? `<h4>${sanitizeRichText(block.name)}</h4>`
     : "";
   return `<div class="atm-muskel">${name}<dl>${felder}</dl></div>`;
 }
@@ -129,10 +144,10 @@ function renderMuskel(block) {
 function renderQuiz(block) {
   if (!block.options?.length) return "";
   const opts = block.options.map((o, i) =>
-    `<button class="sb-opt" data-i="${i}">${o || ""}</button>`
+    `<button class="sb-opt" data-i="${i}">${sanitizeRichText(o || "")}</button>`
   ).join("");
   return `<div class="sb-quiz" data-type="quiz" data-id="${attr(block.id)}" data-correct="${block.correct ?? 0}">
-  <p class="sb-q">${block.question || ""}</p>
+  <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-opts">${opts}</div>
   <p class="sb-fb" hidden></p>
 </div>`;
@@ -142,10 +157,10 @@ function renderQuizMulti(block) {
   if (!block.options?.length) return "";
   const correct = (Array.isArray(block.correct) ? block.correct : [0]).join(",");
   const opts = block.options.map((o, i) =>
-    `<label class="sb-opt"><input type="checkbox" data-i="${i}"> ${o || ""}</label>`
+    `<label class="sb-opt"><input type="checkbox" data-i="${i}"> ${sanitizeRichText(o || "")}</label>`
   ).join("");
   return `<div class="sb-quiz" data-type="quiz_multi" data-id="${attr(block.id)}" data-correct="${correct}">
-  <p class="sb-q">${block.question || ""}</p>
+  <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-opts">${opts}</div>
   <button class="sb-submit">Prüfen</button>
   <p class="sb-fb" hidden></p>
@@ -155,7 +170,7 @@ function renderQuizMulti(block) {
 function renderTrueFalse(block) {
   const correct = block.correct === true ? "true" : "false";
   return `<div class="sb-quiz" data-type="true_false" data-id="${attr(block.id)}" data-correct="${correct}">
-  <p class="sb-q">${block.statement || ""}</p>
+  <p class="sb-q">${sanitizeRichText(block.statement || "")}</p>
   <div class="sb-opts sb-tf">
     <button class="sb-opt" data-val="true">Wahr</button>
     <button class="sb-opt" data-val="false">Falsch</button>
@@ -171,7 +186,7 @@ function renderLuecke(block) {
   const uniqueOpts  = [...new Set(blanks.filter(Boolean))];
   const optsJSON    = JSON.stringify(uniqueOpts).replace(/'/g, "&#39;");
   let   blankIdx    = 0;
-  const textHtml    = normalizeContent(block.text || "").replace(/___/g, () => {
+  const textHtml    = sanitizeRichText(block.text || "").replace(/___/g, () => {
     const i = blankIdx++;
     return `<select class="sb-blank" data-i="${i}"><option value="">– wählen –</option></select>`;
   });
@@ -191,7 +206,7 @@ function renderZuordnung(block) {
   ].join("");
 
   const rows = block.pairs.map((p, i) =>
-    `<tr><td>${p.left || ""}</td><td><select data-correct="${attr(rights[i])}">${options}</select></td></tr>`
+    `<tr><td>${sanitizeRichText(p.left || "")}</td><td><select data-correct="${attr(rights[i])}">${options}</select></td></tr>`
   ).join("");
 
   return `<div class="sb-quiz" data-type="zuordnung" data-id="${attr(block.id)}">
@@ -202,16 +217,17 @@ function renderZuordnung(block) {
 }
 
 function renderHotspot(block) {
-  if (!block.src) return "";
+  const src = sanitizeUrl(block.src);
+  if (!src) return "";
   const hotspots = block.hotspots || [];
   const wrapW    = block.width ? `width:${block.width}%;` : "width:100%;";
   const dots     = hotspots.map((hs, i) =>
     `<button class="sb-hs-dot" data-id="${attr(hs.id)}" style="left:${hs.x}%;top:${hs.y}%" title="${attr(hs.label || "")}">${i + 1}</button>`
   ).join("");
   return `<div class="sb-quiz" data-type="hotspot" data-id="${attr(block.id)}" data-correct="${attr(block.correct || "")}">
-  <p class="sb-q">${block.question || ""}</p>
+  <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-hs-wrap" style="${wrapW}margin:0 auto">
-    <img src="${attr(block.src)}" alt="" style="width:100%;display:block;border-radius:6px">
+    <img src="${attr(src)}" alt="" style="width:100%;display:block;border-radius:6px">
     ${dots}
   </div>
   <p class="sb-fb" hidden></p>
@@ -232,12 +248,12 @@ function renderCheckliste(block) {
     <li class="sb-check-row">
       <label class="sb-check-label">
         <input type="checkbox" class="sb-check-box" data-i="${i}">
-        <span class="sb-check-text">${item}</span>
+        <span class="sb-check-text">${sanitizeRichText(item)}</span>
       </label>
     </li>`).join("");
 
   const title = block.title?.trim()
-    ? `<p class="sb-check-title">${block.title}</p>`
+    ? `<p class="sb-check-title">${sanitizeRichText(block.title)}</p>`
     : "";
 
   return `<div class="sb-check" data-id="${attr(block.id)}" data-total="${items.length}">

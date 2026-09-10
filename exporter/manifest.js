@@ -3,57 +3,62 @@
  * ==================================================
  * Generiert die imsmanifest.xml für SCORM 1.2 oder 2004.
  *
- * Beide Varianten sind funktional. Welche erzeugt wird, steht in
- * config.js (SCORM.version) und laesst sich pro Kurs ueber
- * course.scorm.version ueberschreiben.
+ * Schritt 07 (Bugfund F05): das Standardpaket hat genau EIN SCO
+ * (`index.html`, der permanente Player - siehe player/player-runtime.js).
+ * Kapitel sind Abschnitte INNERHALB dieser einen Seite, keine eigenen
+ * SCOs mehr - vorher bekam jedes Kapitel ein eigenes <item>/<resource>,
+ * obwohl die interne Navigation nur die nächste HTML-Datei nachlud, ohne
+ * Moodle mitzuteilen, welches SCO gerade aktiv ist.
+ *
+ * Stabile IDs: die Manifest-ID leitet sich aus course.id ab (nicht aus dem
+ * - änderbaren - Kurstitel), damit ein Umbenennen die Identität des Pakets
+ * gegenüber einer bereits veröffentlichten Moodle-Aktivität nicht verändert.
+ *
+ * Welche Variante erzeugt wird, steht in config.js (SCORM.version) und
+ * laesst sich pro Kurs ueber course.scorm.version ueberschreiben.
  *
  * Abhängigkeiten: config.js, core/utils.js, scorm/moodle-compat.js
  */
 
 import { APP, SCORM as SCORM_CONFIG } from "../config.js";
-import { escapeXML, slugify } from "../core/utils.js";
+import { escapeXML } from "../core/utils.js";
 import { getAPIVersion } from "../scorm/moodle-compat.js";
+
+const ENTRY_HREF = "index.html";
 
 /**
  * Baut den XML-String für imsmanifest.xml.
  *
  * @param {object} course
- * @param {Array<{id: string, title: string, href: string}>} pages
+ * @param {string[]} files - alle Paketdateien (paketrelative Pfade,
+ *   OHNE ENTRY_HREF selbst - die wird immer automatisch ergänzt), die als
+ *   <file>-Abhängigkeiten der einen Resource gelistet werden müssen, damit
+ *   Moodle nichts vermisst (shared/*, assets/*, ...).
  * @returns {string}
  */
-export function buildManifest(course, pages) {
-  // course.scorm.version darf config.js ueberstimmen
+export function buildManifest(course, files) {
   const version = course?.scorm?.version ?? getAPIVersion();
-  const manifestId = `manifest_${slugify(course.title || "kurs")}`;
+  // Stabil ueber course.id statt course.title - ein Umbenennen darf die
+  // Identitaet des Pakets gegenueber einer bestehenden Moodle-Aktivitaet
+  // nicht veraendern.
+  const manifestId = `manifest_${course?.id || "course"}`;
 
   if (version === "1.2") {
-    return buildManifest12(course, pages, manifestId);
+    return buildManifest12(course, files, manifestId);
   }
-  return buildManifest2004(course, pages, manifestId);
+  return buildManifest2004(course, files, manifestId);
 }
 
 // ── SCORM 1.2 ──────────────────────────────────────────────────────
 
-function buildManifest12(course, pages, manifestId) {
+function buildManifest12(course, files, manifestId) {
   // passingScore aus config.js wird zur Bestehensgrenze im LMS
   const mastery = masteryScore(course);
   const masteryTag = mastery === null
     ? ""
     : `\n          <adlcp:masteryscore>${mastery}</adlcp:masteryscore>`;
 
-  const items = pages.map((p, i) => `
-        <item identifier="ITEM-${i + 1}" identifierref="RES-${i + 1}">
-          <title>${escapeXML(p.title)}</title>${masteryTag}
-        </item>`).join("");
-
-  const resources = pages.map((p, i) => `
-    <resource identifier="RES-${i + 1}" type="webcontent" adlcp:scormtype="sco" href="${escapeXML(p.href)}">
-      <file href="${escapeXML(p.href)}"/>
-      <file href="shared/style.css"/>
-      <file href="shared/scorm.js"/>
-      <file href="shared/quiz.js"/>
-      <file href="shared/progress.js"/>
-    </resource>`).join("");
+  const fileTags = [ENTRY_HREF, ...files].map(f => `\n      <file href="${escapeXML(f)}"/>`).join("");
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <manifest identifier="${manifestId}" version="1.0"
@@ -69,17 +74,22 @@ function buildManifest12(course, pages, manifestId) {
   </metadata>
   <organizations default="ORG-1">
     <organization identifier="ORG-1">
-      <title>${escapeXML(course.title || APP.name)}</title>${items}
+      <title>${escapeXML(course.title || APP.name)}</title>
+      <item identifier="ITEM-1" identifierref="RES-1">
+        <title>${escapeXML(course.title || APP.name)}</title>${masteryTag}
+      </item>
     </organization>
   </organizations>
-  <resources>${resources}
+  <resources>
+    <resource identifier="RES-1" type="webcontent" adlcp:scormtype="sco" href="${ENTRY_HREF}">${fileTags}
+    </resource>
   </resources>
 </manifest>`;
 }
 
 // ── SCORM 2004 ─────────────────────────────────────────────────────
 
-function buildManifest2004(course, pages, manifestId) {
+function buildManifest2004(course, files, manifestId) {
   const mastery = masteryScore(course);
 
   // In 2004 steckt die Bestehensgrenze in der Sequencing-Regel,
@@ -93,19 +103,7 @@ function buildManifest2004(course, pages, manifestId) {
             </imsss:objectives>
           </imsss:sequencing>`;
 
-  const items = pages.map((p, i) => `
-        <item identifier="ITEM-${i + 1}" identifierref="RES-${i + 1}">
-          <title>${escapeXML(p.title)}</title>${sequencing}
-        </item>`).join("");
-
-  const resources = pages.map((p, i) => `
-    <resource identifier="RES-${i + 1}" type="webcontent" adlcp:scormType="sco" href="${escapeXML(p.href)}">
-      <file href="${escapeXML(p.href)}"/>
-      <file href="shared/style.css"/>
-      <file href="shared/scorm.js"/>
-      <file href="shared/quiz.js"/>
-      <file href="shared/progress.js"/>
-    </resource>`).join("");
+  const fileTags = [ENTRY_HREF, ...files].map(f => `\n      <file href="${escapeXML(f)}"/>`).join("");
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <manifest identifier="${manifestId}" version="1.0"
@@ -126,10 +124,15 @@ function buildManifest2004(course, pages, manifestId) {
   </metadata>
   <organizations default="ORG-1">
     <organization identifier="ORG-1">
-      <title>${escapeXML(course.title || APP.name)}</title>${items}
+      <title>${escapeXML(course.title || APP.name)}</title>
+      <item identifier="ITEM-1" identifierref="RES-1">
+        <title>${escapeXML(course.title || APP.name)}</title>${sequencing}
+      </item>
     </organization>
   </organizations>
-  <resources>${resources}
+  <resources>
+    <resource identifier="RES-1" type="webcontent" adlcp:scormType="sco" href="${ENTRY_HREF}">${fileTags}
+    </resource>
   </resources>
 </manifest>`;
 }

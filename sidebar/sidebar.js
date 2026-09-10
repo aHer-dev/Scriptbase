@@ -16,11 +16,14 @@ import {
   removeChapter,
   renameChapter,
   reorderChapters,
+  duplicateChapter,
+  moveChapter,
 } from "../core/course.js";
 import { escapeHTML } from "../core/utils.js";
 import { t } from "../i18n.js";
 
 let container = null;
+let searchQuery = "";
 
 /**
  * Initialisiert die Sidebar im gegebenen Container.
@@ -33,10 +36,18 @@ export function initSidebar(el) {
       <h2>${t('sidebar.title')}</h2>
       <button class="btn btn-small" id="btn-add-chapter" title="${t('sidebar.add_chapter_title')}">+</button>
     </div>
+    <div class="sidebar-search">
+      <input type="search" id="chapter-search" class="sidebar-search-input"
+             placeholder="${t('sidebar.search_placeholder')}" aria-label="${t('sidebar.search_placeholder')}">
+    </div>
     <ul class="chapter-list" id="chapter-list"></ul>
   `;
 
   document.getElementById("btn-add-chapter").addEventListener("click", onAddChapter);
+  document.getElementById("chapter-search").addEventListener("input", e => {
+    searchQuery = e.target.value.trim().toLowerCase();
+    render(State.getCourse());
+  });
 
   // Bei jeder State-Änderung neu rendern
   State.subscribe(render);
@@ -54,13 +65,29 @@ function render(course) {
   }
 
   const activeId = State.getActiveChapterId();
+  const last = course.chapters.length - 1;
 
-  list.innerHTML = course.chapters.map((ch, i) => `
+  // Echte Nummer (Position im Gesamtkurs) bleibt beim Filtern erhalten -
+  // sonst waere "Kapitel 5" nach dem Suchen ploetzlich als "01" beschriftet.
+  const numbered = course.chapters.map((ch, i) => ({ ch, i }));
+  const visible = searchQuery
+    ? numbered.filter(({ ch }) => ch.title.toLowerCase().includes(searchQuery))
+    : numbered;
+
+  if (visible.length === 0) {
+    list.innerHTML = `<li class="chapter-empty">${t('sidebar.search_empty')}</li>`;
+    return;
+  }
+
+  list.innerHTML = visible.map(({ ch, i }) => `
     <li class="chapter-item ${ch.id === activeId ? "active" : ""}"
         data-id="${ch.id}" draggable="true">
       <span class="chapter-number">${String(i + 1).padStart(2, "0")}</span>
       <span class="chapter-title">${escapeHTML(ch.title)}</span>
       <span class="chapter-actions">
+        <button class="btn-icon" data-action="up" title="${t('sidebar.move_up_title')}" ${i === 0 ? "disabled" : ""}>↑</button>
+        <button class="btn-icon" data-action="down" title="${t('sidebar.move_down_title')}" ${i === last ? "disabled" : ""}>↓</button>
+        <button class="btn-icon" data-action="duplicate" title="${t('sidebar.duplicate_title')}">⧉</button>
         <button class="btn-icon" data-action="rename" title="${t('sidebar.rename_title')}">✎</button>
         <button class="btn-icon" data-action="delete" title="${t('sidebar.delete_title')}">×</button>
       </span>
@@ -84,6 +111,12 @@ function attachItemHandlers() {
       .addEventListener("click", e => { e.stopPropagation(); onRenameChapter(id); });
     item.querySelector('[data-action="delete"]')
       .addEventListener("click", e => { e.stopPropagation(); onDeleteChapter(id); });
+    item.querySelector('[data-action="duplicate"]')
+      .addEventListener("click", e => { e.stopPropagation(); onDuplicateChapter(id); });
+    item.querySelector('[data-action="up"]')
+      .addEventListener("click", e => { e.stopPropagation(); State.update(c => moveChapter(c, id, -1)); });
+    item.querySelector('[data-action="down"]')
+      .addEventListener("click", e => { e.stopPropagation(); State.update(c => moveChapter(c, id, 1)); });
 
     item.addEventListener("dragstart", onDragStart);
     item.addEventListener("dragover",  onDragOver);
@@ -110,6 +143,15 @@ function onRenameChapter(chapterId) {
   if (newTitle === null || newTitle.trim() === "") return;
 
   State.update(c => { renameChapter(c, chapterId, newTitle.trim()); });
+}
+
+function onDuplicateChapter(chapterId) {
+  let newId = null;
+  State.update(course => {
+    const copy = duplicateChapter(course, chapterId);
+    if (copy) newId = copy.id;
+  });
+  if (newId) State.setActiveChapter(newId);
 }
 
 function onDeleteChapter(chapterId) {

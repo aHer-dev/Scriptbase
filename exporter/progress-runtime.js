@@ -8,8 +8,20 @@
  *   • Fortschrittsleiste und Häkchen in der Ablaufübersicht setzen
  *   • Punktestand über alle Kapitel mitführen
  *
+ * Schritt 07: es gibt nur noch EINE Seite (ein SCO) mit mehreren Kapitel-
+ * Abschnitten - `window.SB_PROGRESS.showChapter(id)` wird bei jedem
+ * Kapitelwechsel vom Player erneut aufgerufen (siehe
+ * player/player-runtime.js), statt einmalig beim Laden EINER Seite pro
+ * Kapitel zu laufen. Da die Kapitel-Abschnitte nicht mehr neu geladen
+ * werden (nur ein-/ausgeblendet), bleibt einmal beantworteter Quiz-Zustand
+ * sichtbar erhalten - der Punktestand eines Kapitels wird deshalb beim
+ * erneuten Anzeigen NICHT mehr auf 0 zurückgesetzt (anders als früher bei
+ * echtem Seiten-Neuladen), sonst würde die Anzeige hinter bereits
+ * sichtbar beantworteten Fragen zurückfallen.
+ *
  * Der Punktestand hört auf das Event "sb:answer", das exporter/quiz-runtime.js
- * bei jeder beantworteten Frage auslöst.
+ * bei jeder beantworteten Frage auslöst; welchem Kapitel das zuzurechnen ist,
+ * steht in document.body[data-current-chapter] (vom Player gepflegt).
  *
  * Bewusst ES5 ohne Template-Literale – läuft auch in älteren LMS-Browsern.
  */
@@ -21,11 +33,9 @@ export const PROGRESS_RUNTIME_JS = `// ScriptBase Progress Runtime
   var meta = document.getElementById("cf-meta");
   if (!meta) return;
 
-  var courseId  = meta.getAttribute("data-course")  || "course";
-  var chapterId = meta.getAttribute("data-chapter") || "chapter";
-  var index     = parseInt(meta.getAttribute("data-index"), 10) || 1;
-  var total     = parseInt(meta.getAttribute("data-total"), 10) || 1;
-  var maxScore  = parseInt(meta.getAttribute("data-questions-total"), 10) || 0;
+  var courseId = meta.getAttribute("data-course") || "course";
+  var total    = parseInt(meta.getAttribute("data-total"), 10) || 1;
+  var maxScore = parseInt(meta.getAttribute("data-questions-total"), 10) || 0;
 
   var KEY = "sb-progress-" + courseId;
 
@@ -44,39 +54,35 @@ export const PROGRESS_RUNTIME_JS = `// ScriptBase Progress Runtime
   }
   if (!state.score) state.score = {};
 
-  // Dieses Kapitel gilt ab jetzt als besucht
-  if (state.visited.indexOf(chapterId) === -1) state.visited.push(chapterId);
-
-  // Beim Neuladen sind die Fragen dieses Kapitels wieder unbeantwortet –
-  // sonst würde erneutes Antworten den Punktestand doppelt hochzählen.
-  state.score[chapterId] = 0;
-  write(state);
-
   // ── Fortschrittsleiste ────────────────────────────────────────────
   var fill  = document.getElementById("cf-progress-fill");
   var label = document.getElementById("cf-progress-label");
-  var done  = Math.min(state.visited.length, total);
-  if (fill)  fill.style.width = Math.round(done / total * 100) + "%";
-  if (label) label.textContent = index + " / " + total;
+
+  function paintProgress() {
+    var done = Math.min(state.visited.length, total);
+    if (fill)  fill.style.width = Math.round(done / total * 100) + "%";
+    if (label) label.textContent = done + " / " + total;
+  }
 
   // ── Häkchen in der Ablaufübersicht ────────────────────────────────
-  var items = document.querySelectorAll(".cf-toc-item[data-chapter-id]");
-  for (var i = 0; i < items.length; i++) {
-    var id = items[i].getAttribute("data-chapter-id");
-    if (id === chapterId) {
-      items[i].className += " cf-toc-item--current";
-    }
-    if (state.visited.indexOf(id) !== -1) {
-      items[i].className += " cf-toc-item--done";
-      var check = items[i].querySelector(".cf-toc-check");
-      if (check) check.textContent = "●";
+  function paintToc(currentChapterId) {
+    var items = document.querySelectorAll(".cf-toc-item[data-chapter-id]");
+    for (var i = 0; i < items.length; i++) {
+      var id  = items[i].getAttribute("data-chapter-id");
+      var cls = "cf-toc-item";
+      if (id === currentChapterId) cls += " cf-toc-item--current";
+      if (state.visited.indexOf(id) !== -1) {
+        cls += " cf-toc-item--done";
+        var check = items[i].querySelector(".cf-toc-check");
+        if (check) check.textContent = "●";
+      }
+      items[i].className = cls;
     }
   }
 
   // ── Punktestand ───────────────────────────────────────────────────
-  var box = document.getElementById("cf-score");
-  var val = document.getElementById("cf-score-val");
-  if (!box || !val || maxScore < 1) return;
+  var scoreBox = document.getElementById("cf-score");
+  var scoreVal = document.getElementById("cf-score-val");
 
   function sum() {
     var s = 0;
@@ -86,20 +92,37 @@ export const PROGRESS_RUNTIME_JS = `// ScriptBase Progress Runtime
     return s;
   }
 
-  function paint() {
-    val.textContent = String(sum());
-    box.hidden = false;
+  function paintScore() {
+    if (!scoreBox || !scoreVal || maxScore < 1) return;
+    scoreVal.textContent = String(sum());
+    scoreBox.hidden = false;
   }
+  if (sum() > 0) paintScore();
 
-  if (sum() > 0) paint();
+  // Vom Player bei jedem Kapitelwechsel aufgerufen (siehe
+  // player/player-runtime.js) - ersetzt die fruehere einmalige Ausfuehrung
+  // beim Laden EINER Seite pro Kapitel.
+  window.SB_PROGRESS = {
+    showChapter: function (chapterId) {
+      if (state.visited.indexOf(chapterId) === -1) state.visited.push(chapterId);
+      if (typeof state.score[chapterId] !== "number") state.score[chapterId] = 0;
+      write(state);
+      paintProgress();
+      paintToc(chapterId);
+      paintScore();
+    }
+  };
 
   document.addEventListener("sb:answer", function (e) {
-    if (!e.detail || !e.detail.correct) { paint(); return; }
+    var chapterId = document.body.getAttribute("data-current-chapter") || "";
+    if (!e.detail || !e.detail.correct) { paintScore(); return; }
     state.score[chapterId] = (state.score[chapterId] || 0) + 1;
     write(state);
-    paint();
-    box.className = "cf-score cf-score--pulse";
-    setTimeout(function () { box.className = "cf-score"; }, 600);
+    paintScore();
+    if (scoreBox) {
+      scoreBox.className = "cf-score cf-score--pulse";
+      setTimeout(function () { scoreBox.className = "cf-score"; }, 600);
+    }
   });
 })();
 `;

@@ -7,10 +7,12 @@
  */
 
 import * as State from "../core/state.js";
-import { addBlock, removeBlock, moveBlock, reorderBlocks, updateBlock } from "../core/chapter.js";
+import { addBlock, removeBlock, moveBlock, duplicateBlock, reorderBlocks, updateBlock } from "../core/chapter.js";
 import { createBlock, ALL_BLOCK_TYPES } from "../core/block-types.js";
 import { renderBlock } from "./blocks.js";
-import { escapeHTML } from "../core/utils.js";
+import { getSelectedBlockId, selectBlock, subscribeSelection } from "./selection.js";
+import { copyBlock, getClipboardBlock, hasClipboardBlock } from "./clipboard.js";
+import { escapeHTML, uid } from "../core/utils.js";
 import { getPaperStyle } from "../design/paper-style.js";
 import { t } from "../i18n.js";
 
@@ -21,6 +23,14 @@ export function initEditor(el) {
   renderEmpty();
   State.subscribe(render);
   initLinkOpening(el);
+
+  // Auswahl-Hervorhebung ohne vollen Re-Render umsetzen (kein Cursor-/
+  // Scroll-Verlust, siehe F03/F12-Vorgeschichte in Schritt 06) - einfach
+  // die Klasse am zuvor/neu ausgewählten Shell umschalten.
+  subscribeSelection((selectedId, previousId) => {
+    if (previousId) container.querySelector(`.block-shell[data-block-id="${previousId}"]`)?.classList.remove("block-shell--selected");
+    if (selectedId)  container.querySelector(`.block-shell[data-block-id="${selectedId}"]`)?.classList.add("block-shell--selected");
+  });
 }
 
 /**
@@ -70,6 +80,13 @@ function render(course) {
     return;
   }
 
+  // Ausgewaehlter Block gehoert nicht (mehr) zu diesem Kapitel - z.B. nach
+  // Kapitelwechsel, Loeschen oder Undo. Sonst wuerde das Eigenschaften-Panel
+  // (editor/page-settings.js) stillschweigend Felder eines Blocks zeigen,
+  // der gar nicht mehr im sichtbaren Kapitel ist.
+  const selectedId = getSelectedBlockId();
+  if (selectedId && !chapter.blocks.some(b => b.id === selectedId)) selectBlock(null);
+
   const canvas = document.createElement("div");
   canvas.className = "page-canvas";
   if (getPaperStyle() === "flat") canvas.classList.add("page-canvas--flat");
@@ -100,10 +117,12 @@ function render(course) {
     chapter.blocks.forEach((block, i) => {
       canvas.appendChild(makeInsertLine(chapter.id, i));
       const shell = renderBlock(block, chapter.id, {
-        onDelete:   () => deleteBlock(chapter.id, block.id),
-        onMoveUp:   () => shiftBlock(chapter.id, block.id, -1),
-        onMoveDown: () => shiftBlock(chapter.id, block.id, +1),
-        onUpdate:   (patch) => patchBlock(chapter.id, block.id, patch),
+        onDelete:    () => deleteBlock(chapter.id, block.id),
+        onMoveUp:    () => shiftBlock(chapter.id, block.id, -1),
+        onMoveDown:  () => shiftBlock(chapter.id, block.id, +1),
+        onDuplicate: () => duplicateBlockAction(chapter.id, block.id),
+        onCopy:      () => copyBlock(block),
+        onUpdate:    (patch, opts) => patchBlock(chapter.id, block.id, patch, opts),
       });
       canvas.appendChild(shell);
     });
@@ -111,9 +130,23 @@ function render(course) {
   }
 
   setupDragAndDrop(canvas, chapter.id);
+  initSlashMenu(canvas, chapter.id);
+
+  // Klick auf leere Fläche (nicht in einem Block) hebt die Blockauswahl
+  // wieder auf - sonst bliebe das Eigenschaften-Panel (Schritt 10) auf
+  // einem Block "hängen", obwohl der Nutzer sichtbar woanders hinklickt.
+  canvas.addEventListener("click", e => {
+    if (!e.target.closest(".block-shell")) selectBlock(null);
+  });
 
   container.innerHTML = "";
   container.appendChild(canvas);
+
+  // Erst NACH dem Anhaengen: Lucide durchsucht beim Aufruf das ganze
+  // `document`, findet Icons in noch nicht angehaengten Elementen also
+  // nicht (siehe editor/blocks.js#renderBlock() fuer den ausfuehrlichen
+  // Befund - betraf die neue Block-Aktionsleiste aus Schritt 10).
+  window.lucide?.createIcons();
 }
 
 // ── Insert Line ──────────────────────────────────────────────────────
@@ -123,6 +156,61 @@ const GROUP_LABELS = () => ({
   lernbox:     t('editor.group.lernbox'),
   interaktion: t('editor.group.interaktion'),
 });
+
+/**
+ * Baut die Block-Auswahl (Gruppen + Buttons) - geteilt zwischen der
+ * "+"-Einfügezeile und dem Slash-Menü (Schritt 10), damit beide dieselbe
+ * Liste zeigen und nicht zwei Stellen bei neuen Blocktypen gepflegt werden
+ * müssen.
+ * @param {(type: string) => void} onPick
+ */
+function buildPaletteElement(onPick, { onPaste } = {}) {
+  const palette = document.createElement("div");
+  palette.className = "insert-palette";
+
+  // Zwischenablage (Schritt 10, "innerhalb des Kurses kopieren/einfügen"):
+  // nur sichtbar, wenn zuvor per Block-Aktionsleiste etwas kopiert wurde.
+  if (onPaste && hasClipboardBlock()) {
+    const pasteGroup = document.createElement("div");
+    pasteGroup.className = "insert-palette-group";
+    const lbl = document.createElement("div");
+    lbl.className = "insert-palette-label";
+    lbl.textContent = t('editor.group.clipboard');
+    pasteGroup.appendChild(lbl);
+    const b = document.createElement("button");
+    b.className = "insert-palette-btn";
+    b.innerHTML = `<i data-lucide="clipboard-paste" class="lucide-icon"></i><span>${t('editor.paste_block')}</span>`;
+    b.addEventListener("click", ev => { ev.stopPropagation(); onPaste(); });
+    pasteGroup.appendChild(b);
+    palette.appendChild(pasteGroup);
+  }
+
+  Object.entries(GROUP_LABELS()).forEach(([groupKey, groupLabel]) => {
+    const items = ALL_BLOCK_TYPES.filter(t => t.group === groupKey);
+    const groupEl = document.createElement("div");
+    groupEl.className = "insert-palette-group";
+
+    const lbl = document.createElement("div");
+    lbl.className = "insert-palette-label";
+    lbl.textContent = groupLabel;
+    groupEl.appendChild(lbl);
+
+    items.forEach(({ type, label, icon }) => {
+      const b = document.createElement("button");
+      b.className = "insert-palette-btn";
+      const blockLabel = t(`block.${type}`) || label;
+      b.innerHTML = `<i data-lucide="${icon}" class="lucide-icon"></i><span>${blockLabel}</span>`;
+      b.addEventListener("click", ev => {
+        ev.stopPropagation();
+        onPick(type);
+      });
+      groupEl.appendChild(b);
+    });
+    palette.appendChild(groupEl);
+  });
+
+  return palette;
+}
 
 function makeInsertLine(chapterId, insertIndex) {
   const line = document.createElement("div");
@@ -150,34 +238,26 @@ function makeInsertLine(chapterId, insertIndex) {
       return;
     }
 
-    palette = document.createElement("div");
-    palette.className = "insert-palette";
+    const closePalette = () => {
+      palette?.remove();
+      palette = null;
+      line.classList.remove("insert-line--open");
+      line.closest(".page-canvas")?.classList.remove("palette-open");
+      document.removeEventListener("click", onOutsideClick, true);
+    };
+    const onOutsideClick = ev => {
+      if (line.contains(ev.target)) return;
+      closePalette();
+    };
 
-    Object.entries(GROUP_LABELS()).forEach(([groupKey, groupLabel]) => {
-      const items = ALL_BLOCK_TYPES.filter(t => t.group === groupKey);
-      const groupEl = document.createElement("div");
-      groupEl.className = "insert-palette-group";
-
-      const lbl = document.createElement("div");
-      lbl.className = "insert-palette-label";
-      lbl.textContent = groupLabel;
-      groupEl.appendChild(lbl);
-
-      items.forEach(({ type, label, icon }) => {
-        const b = document.createElement("button");
-        b.className = "insert-palette-btn";
-        const blockLabel = t(`block.${type}`) || label;
-        b.innerHTML = `<i data-lucide="${icon}" class="lucide-icon"></i><span>${blockLabel}</span>`;
-        b.addEventListener("click", ev => {
-          ev.stopPropagation();
-          addBlockAtIndex(chapterId, type, insertIndex);
-          palette.remove();
-          palette = null;
-          line.classList.remove("insert-line--open");
-        });
-        groupEl.appendChild(b);
-      });
-      palette.appendChild(groupEl);
+    palette = buildPaletteElement(type => {
+      addBlockAtIndex(chapterId, type, insertIndex);
+      closePalette();
+    }, {
+      onPaste: () => {
+        insertClipboardBlockAt(chapterId, insertIndex);
+        closePalette();
+      },
     });
 
     line.appendChild(palette);
@@ -186,18 +266,97 @@ function makeInsertLine(chapterId, insertIndex) {
     line.closest(".page-canvas")?.classList.add("palette-open");
 
     // Close on outside click (capture phase to beat stopPropagation)
-    const closePalette = ev => {
-      if (line.contains(ev.target)) return;
-      palette?.remove();
-      palette = null;
-      line.classList.remove("insert-line--open");
-      line.closest(".page-canvas")?.classList.remove("palette-open");
-      document.removeEventListener("click", closePalette, true);
-    };
-    setTimeout(() => document.addEventListener("click", closePalette, true), 0);
+    setTimeout(() => document.addEventListener("click", onOutsideClick, true), 0);
   });
 
   return line;
+}
+
+// ── Slash-Menü ─────────────────────────────────────────────────────
+// Tippt man "/" als einzigen Inhalt eines leeren Text-Blocks, öffnet sich
+// dieselbe Blockauswahl direkt am Cursor (Schritt 10: "Slash-Menü für
+// direktes Einfügen"). Auswahl ersetzt den leeren Text-Block an Ort und
+// Stelle; Escape/Klick außerhalb löscht nur das "/" wieder.
+
+function initSlashMenu(canvas, chapterId) {
+  let open = null; // { palette, textEl }
+
+  function closeSlashMenu({ clearSlash = false } = {}) {
+    if (!open) return;
+    const { palette, textEl } = open;
+    palette.remove();
+    document.removeEventListener("click", onOutsideClick, true);
+    document.removeEventListener("keydown", onKeydown);
+    if (clearSlash && textEl.isConnected && textEl.textContent === "/") {
+      textEl.textContent = "";
+    }
+    open = null;
+  }
+
+  function onOutsideClick(e) {
+    if (open && !open.palette.contains(e.target)) closeSlashMenu({ clearSlash: true });
+  }
+  function onKeydown(e) {
+    if (e.key === "Escape") { e.stopPropagation(); closeSlashMenu({ clearSlash: true }); }
+  }
+
+  canvas.addEventListener("input", e => {
+    const el = e.target;
+    // Nur Text-Blöcke: renderText() ist die einzige Stelle, die den
+    // Blockinhalt direkt in ein <p class="block"> rendert (siehe
+    // editor/blocks.js) - andere Typen (Überschrift, Tabellenzelle, ...)
+    // sollen "/" als normales Zeichen behandeln.
+    if (el.tagName !== "P" || !el.classList.contains("block")) return;
+    if (el.textContent !== "/") { closeSlashMenu(); return; }
+
+    const blockId = el.dataset.blockId;
+    const rect = el.getBoundingClientRect();
+
+    const palette = buildPaletteElement(type => {
+      replaceBlockWithType(chapterId, blockId, type);
+      closeSlashMenu();
+    }, {
+      onPaste: () => {
+        replaceBlockWithClipboard(chapterId, blockId);
+        closeSlashMenu();
+      },
+    });
+    palette.classList.add("insert-palette--slash");
+    palette.style.position = "fixed";
+    palette.style.left = `${rect.left}px`;
+    palette.style.top  = `${rect.bottom + 4}px`;
+    document.body.appendChild(palette);
+    window.lucide?.createIcons({ nodes: [palette] });
+
+    open = { palette, textEl: el };
+    setTimeout(() => document.addEventListener("click", onOutsideClick, true), 0);
+    document.addEventListener("keydown", onKeydown);
+  });
+}
+
+function replaceBlockWithType(chapterId, blockId, type) {
+  replaceBlockWith(chapterId, blockId, createBlock(type));
+}
+
+/** Ersetzt den leeren Slash-Block durch den kopierten Block (Schritt 10,
+ *  "innerhalb des Kurses kopieren/einfügen"). */
+function replaceBlockWithClipboard(chapterId, blockId) {
+  const block = getClipboardBlock();
+  if (!block) return;
+  block.id = uid("block");
+  replaceBlockWith(chapterId, blockId, block);
+}
+
+function replaceBlockWith(chapterId, blockId, newBlock) {
+  State.update(course => {
+    const ch = course.chapters.find(c => c.id === chapterId);
+    if (!ch) return;
+    const idx = ch.blocks.findIndex(b => b.id === blockId);
+    if (idx === -1) return;
+    ch.blocks.splice(idx, 1, newBlock);
+    ch.updatedAt = new Date().toISOString();
+  });
+  selectBlock(newBlock.id);
 }
 
 function addBlockAtIndex(chapterId, type, atIndex) {
@@ -206,6 +365,20 @@ function addBlockAtIndex(chapterId, type, atIndex) {
     const ch = course.chapters.find(c => c.id === chapterId);
     if (ch) addBlock(ch, block, atIndex);
   });
+}
+
+/** Fügt eine Kopie des kopierten Blocks ein (Schritt 10, "innerhalb des
+ *  Kurses kopieren/einfügen") - eigene ID, damit zweimaliges Einfügen nicht
+ *  zwei Blöcke mit derselben ID erzeugt. */
+function insertClipboardBlockAt(chapterId, atIndex) {
+  const block = getClipboardBlock();
+  if (!block) return;
+  block.id = uid("block");
+  State.update(course => {
+    const ch = course.chapters.find(c => c.id === chapterId);
+    if (ch) addBlock(ch, block, atIndex);
+  });
+  selectBlock(block.id);
 }
 
 // ── Drag & Drop ──────────────────────────────────────────────────────
@@ -299,9 +472,36 @@ function shiftBlock(chapterId, blockId, delta) {
   });
 }
 
-function patchBlock(chapterId, blockId, patch) {
+function duplicateBlockAction(chapterId, blockId) {
+  let newId = null;
+  State.update(course => {
+    const ch = course.chapters.find(c => c.id === chapterId);
+    const copy = ch ? duplicateBlock(ch, blockId) : null;
+    if (copy) newId = copy.id;
+  });
+  if (newId) selectBlock(newId);
+}
+
+/**
+ * @param {string} chapterId
+ * @param {string} blockId
+ * @param {object} patch
+ * @param {{quiet?: boolean}} [opts] quiet: true während laufender Texteingabe
+ *   (editor/blocks.js#onBlurSave, 'input'-Event) - patcht das Kursmodell
+ *   sofort (behebt F03), ohne den Editor neu aufzubauen und damit den
+ *   Cursor zu verlieren (behebt F12). false (Default, z.B. bei blur) macht
+ *   den finalen, voll reaktiven Commit, in derselben Undo-Gruppe wie die
+ *   vorangegangenen stillen Patches (siehe core/state.js#updateBlockQuiet).
+ */
+function patchBlock(chapterId, blockId, patch, { quiet = false } = {}) {
+  const historyGroup = `${blockId}:${Object.keys(patch).sort().join(",")}`;
+  if (quiet) {
+    State.updateBlockQuiet(chapterId, blockId, patch, { historyGroup });
+    return;
+  }
   State.update(course => {
     const ch = course.chapters.find(c => c.id === chapterId);
     if (ch) updateBlock(ch, blockId, patch);
-  });
+  }, { historyGroup });
+  State.endHistoryGroup();
 }

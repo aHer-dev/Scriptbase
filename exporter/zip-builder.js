@@ -1,38 +1,15 @@
 /**
  * exporter/zip-builder.js – ZIP-Bau via JSZip
  * =============================================
- * Lädt JSZip dynamisch von CDN nach (gecached), packt eine Datei-Map
- * in eine ZIP und triggert den Download.
+ * Packt eine Datei-Map in eine ZIP und triggert den Download.
+ * JSZip kommt lokal aus vendor/ (siehe vendor-loader.js) – kein CDN.
  *
  * Komplett funktional – wird vom Exporter genutzt sobald der Rest steht.
  *
- * Abhängigkeiten: keine (JSZip wird zur Laufzeit nachgeladen)
+ * Abhängigkeiten: vendor-loader.js
  */
 
-const JSZIP_CDN = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js";
-
-let jszipPromise = null;
-
-/**
- * Lädt JSZip einmalig nach (cached über jszipPromise).
- * @returns {Promise<any>} window.JSZip-Konstruktor
- */
-function loadJSZip() {
-  if (window.JSZip) return Promise.resolve(window.JSZip);
-  if (jszipPromise) return jszipPromise;
-
-  jszipPromise = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = JSZIP_CDN;
-    script.onload = () => resolve(window.JSZip);
-    script.onerror = () => {
-      jszipPromise = null;
-      reject(new Error("JSZip konnte nicht geladen werden."));
-    };
-    document.head.appendChild(script);
-  });
-  return jszipPromise;
-}
+import { loadJSZip } from "../vendor-loader.js";
 
 /**
  * Baut eine ZIP aus einer Pfad → Inhalt-Map und triggert Download.

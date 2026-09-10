@@ -6,16 +6,43 @@
  * Abhängigkeiten: core/block-types.js, core/utils.js
  */
 
-import { BLOCK_TYPES } from "../core/block-types.js";
-import { uid, normalizeContent } from "../core/utils.js";
+import { BLOCK_TYPES, effectiveImageAlt } from "../core/block-types.js";
+import { uid } from "../core/utils.js";
+import { sanitizeRichText, sanitizeUrl } from "../content/sanitize.js";
+import { isAssetRef, assetIdFromRef, assetRef, putAsset, getAssetObjectURL } from "../storage/assets.js";
+import { selectBlock, getSelectedBlockId } from "./selection.js";
 import { t } from "../i18n.js";
+
+/**
+ * Setzt img.src sofort fuer normale URLs; fuer asset:<id>-Referenzen
+ * (Schritt 05 - Bilder liegen als Blob in IndexedDB, siehe storage/assets.js)
+ * wird die Object-URL async nachgeladen und erst dann gesetzt. Bis dahin
+ * bleibt das <img> ohne src (kein kaputtes Bildsymbol; die CSS-Klasse
+ * "img-resizable" hat keine feste Groesse, das Layout springt beim Nachladen
+ * daher nur minimal).
+ */
+function resolveImgSrc(imgEl, src) {
+  if (!isAssetRef(src)) { imgEl.src = src || ""; return; }
+  getAssetObjectURL(assetIdFromRef(src)).then(url => {
+    if (url) imgEl.src = url;
+  });
+}
 
 export function renderBlock(block, chapterId, callbacks = {}) {
   const shell = document.createElement("div");
   shell.className = "block-shell";
+  if (getSelectedBlockId() === block.id) shell.classList.add("block-shell--selected");
   shell.dataset.blockId   = block.id;
   shell.dataset.chapterId = chapterId;
   shell.draggable = false;
+
+  // Auswahl (Schritt 10): Klick oder Fokus irgendwo im Block markiert ihn als
+  // ausgewaehlt - Grundlage fuer die kontextbezogenen Eigenschaften im
+  // rechten Panel (editor/page-settings.js). Die sichtbare Hervorhebung
+  // selbst wird nicht hier, sondern von editor.js beim Auswahlwechsel
+  // toggled (kein voller Re-Render noetig, siehe initSelectionSync()).
+  shell.addEventListener("click", () => selectBlock(block.id));
+  shell.addEventListener("focusin", () => selectBlock(block.id));
 
   const handle = document.createElement("div");
   handle.className = "block-drag-handle";
@@ -24,11 +51,55 @@ export function renderBlock(block, chapterId, callbacks = {}) {
   handle.addEventListener("mousedown", () => { shell.draggable = true; });
   handle.addEventListener("mouseup",   () => { shell.draggable = false; });
 
+  // Aktionsleiste (Schritt 10, Pruefkriterium: Bloecke ohne Drag-and-drop
+  // duplizieren/umordnen lassen) - normale <button>s, damit per Tab
+  // erreichbar und mit Enter/Leertaste bedienbar, ganz ohne Maus.
+  const actions = document.createElement("div");
+  actions.className = "block-actions";
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "block-action-btn";
+  copyBtn.title = t('blocks.copy_title');
+  copyBtn.innerHTML = `<i data-lucide="copy" class="lucide-icon"></i>`;
+  copyBtn.addEventListener("click", e => { e.stopPropagation(); callbacks.onCopy?.(); });
+
+  const dupBtn = document.createElement("button");
+  dupBtn.type = "button";
+  dupBtn.className = "block-action-btn";
+  dupBtn.title = t('blocks.duplicate_title');
+  dupBtn.innerHTML = `<i data-lucide="copy-plus" class="lucide-icon"></i>`;
+  dupBtn.addEventListener("click", e => { e.stopPropagation(); callbacks.onDuplicate?.(); });
+
+  const upBtn = document.createElement("button");
+  upBtn.type = "button";
+  upBtn.className = "block-action-btn";
+  upBtn.title = t('blocks.move_up_title');
+  upBtn.innerHTML = `<i data-lucide="chevron-up" class="lucide-icon"></i>`;
+  upBtn.addEventListener("click", e => { e.stopPropagation(); callbacks.onMoveUp?.(); });
+
+  const downBtn = document.createElement("button");
+  downBtn.type = "button";
+  downBtn.className = "block-action-btn";
+  downBtn.title = t('blocks.move_down_title');
+  downBtn.innerHTML = `<i data-lucide="chevron-down" class="lucide-icon"></i>`;
+  downBtn.addEventListener("click", e => { e.stopPropagation(); callbacks.onMoveDown?.(); });
+
   const delBtn = document.createElement("button");
-  delBtn.className   = "block-delete-btn";
+  delBtn.type = "button";
+  delBtn.className   = "block-action-btn block-delete-btn";
   delBtn.title       = t('blocks.delete_title');
-  delBtn.textContent = "×";
+  delBtn.innerHTML   = `<i data-lucide="trash-2" class="lucide-icon"></i>`;
   delBtn.addEventListener("click", e => { e.stopPropagation(); callbacks.onDelete?.(); });
+
+  actions.append(copyBtn, dupBtn, upBtn, downBtn, delBtn);
+  // KEIN createIcons() hier: "shell" ist an dieser Stelle noch nicht im
+  // Dokument (renderBlock() baut nur, editor.js haengt spaeter an) - Lucide
+  // 1.43 durchsucht beim Aufruf tatsaechlich immer das ganze `document`
+  // (die scheinbare `{nodes:[...]}`-Eingrenzung existiert im vendorten
+  // Bundle nicht, siehe vendor/VERSIONS.md-Kontext), findet an noch nicht
+  // angehaengten Elementen also nichts. editor.js ruft createIcons() zentral
+  // NACH dem Anhaengen des kompletten Canvas auf (siehe render()).
 
   const inner = renderBlockInner(block, callbacks.onUpdate);
   inner.classList.add("block");
@@ -36,7 +107,7 @@ export function renderBlock(block, chapterId, callbacks = {}) {
   inner.dataset.chapterId = chapterId;
 
   shell.appendChild(handle);
-  shell.appendChild(delBtn);
+  shell.appendChild(actions);
   shell.appendChild(inner);
   return shell;
 }
@@ -80,21 +151,21 @@ function renderBlockInner(block, onUpdate) {
 
 function renderText(block, onUpdate) {
   const el = document.createElement("p");
-  el.innerHTML       = normalizeContent(block.content || "");
+  el.innerHTML       = sanitizeRichText(block.content || "");
   el.contentEditable = "true";
   el.spellcheck      = true;
   withPlaceholder(el, t('blocks.ph.text'));
-  onBlurSave(el, () => onUpdate?.({ content: el.innerHTML }));
+  onBlurSave(el, (opts) => onUpdate?.({ content: el.innerHTML }, opts));
   return el;
 }
 
 function renderHeading(block, onUpdate) {
   const level = Math.max(1, Math.min(3, block.level || 2));
   const el = document.createElement(`h${level}`);
-  el.innerHTML       = normalizeContent(block.content || "");
+  el.innerHTML       = sanitizeRichText(block.content || "");
   el.contentEditable = "true";
   withPlaceholder(el, t('blocks.ph.heading'));
-  onBlurSave(el, () => onUpdate?.({ content: el.innerHTML }));
+  onBlurSave(el, (opts) => onUpdate?.({ content: el.innerHTML }, opts));
   return el;
 }
 
@@ -111,8 +182,8 @@ function renderImage(block, onUpdate) {
     imgWrap.style.width = w + "%";
 
     const img = document.createElement("img");
-    img.src       = block.src;
-    img.alt       = block.alt || "";
+    resolveImgSrc(img, block.src);
+    img.alt       = effectiveImageAlt(block);
     img.className = "img-resizable";
     imgWrap.appendChild(img);
 
@@ -155,10 +226,10 @@ function renderImage(block, onUpdate) {
     el.appendChild(imgWrap);
 
     const cap = document.createElement("figcaption");
-    cap.innerHTML       = block.caption || "";
+    cap.innerHTML       = sanitizeRichText(block.caption || "");
     cap.contentEditable = "true";
     withPlaceholder(cap, t('blocks.ph.caption'));
-    onBlurSave(cap, () => onUpdate?.({ caption: cap.innerHTML }));
+    onBlurSave(cap, (opts) => onUpdate?.({ caption: cap.innerHTML }, opts));
     el.appendChild(cap);
   } else {
     el.classList.add("drop-zone");
@@ -201,10 +272,10 @@ function renderTable(block, onUpdate) {
 
   function buildCell(content, isHeader) {
     const cell = document.createElement(isHeader ? "th" : "td");
-    cell.innerHTML       = content || "";
+    cell.innerHTML       = sanitizeRichText(content || "");
     cell.contentEditable = "true";
     withPlaceholder(cell, "…");
-    onBlurSave(cell, () => onUpdate?.({ rows: getRows() }));
+    onBlurSave(cell, (opts) => onUpdate?.({ rows: getRows() }, opts));
     return cell;
   }
 
@@ -251,11 +322,11 @@ function renderList(block, onUpdate) {
   const el = document.createElement(block.ordered ? "ol" : "ul");
   block.items.forEach(item => {
     const li = document.createElement("li");
-    li.innerHTML       = item;
+    li.innerHTML       = sanitizeRichText(item);
     li.contentEditable = "true";
-    onBlurSave(li, () => {
+    onBlurSave(li, opts => {
       const newItems = [...el.querySelectorAll("li")].map(l => l.innerHTML);
-      onUpdate?.({ items: newItems });
+      onUpdate?.({ items: newItems }, opts);
     });
     el.appendChild(li);
   });
@@ -272,10 +343,10 @@ function renderLernbox(block, cssClass, label, onUpdate) {
   const lbl = document.createElement("strong");
   lbl.textContent = label;
   const body = document.createElement("div");
-  body.innerHTML       = normalizeContent(block.content || "");
+  body.innerHTML       = sanitizeRichText(block.content || "");
   body.contentEditable = "true";
   withPlaceholder(body, t('blocks.ph.content'));
-  onBlurSave(body, () => onUpdate?.({ content: body.innerHTML }));
+  onBlurSave(body, (opts) => onUpdate?.({ content: body.innerHTML }, opts));
   el.appendChild(lbl);
   el.appendChild(body);
   return el;
@@ -287,20 +358,20 @@ function renderAufgabe(block, onUpdate) {
   const lbl = document.createElement("strong");
   lbl.textContent = t('blocks.lernbox.aufgabe');
   const body = document.createElement("div");
-  body.innerHTML       = normalizeContent(block.content || "");
+  body.innerHTML       = sanitizeRichText(block.content || "");
   body.contentEditable = "true";
   withPlaceholder(body, t('blocks.ph.task'));
-  onBlurSave(body, () => onUpdate?.({ content: body.innerHTML }));
+  onBlurSave(body, (opts) => onUpdate?.({ content: body.innerHTML }, opts));
 
   const solLbl = document.createElement("div");
   solLbl.className   = "aufgabe-sol-label";
   solLbl.textContent = t('blocks.solution_label');
   const sol = document.createElement("div");
-  sol.innerHTML       = normalizeContent(block.solution || "");
+  sol.innerHTML       = sanitizeRichText(block.solution || "");
   sol.contentEditable = "true";
   sol.className       = "aufgabe-sol-body";
   withPlaceholder(sol, t('blocks.ph.solution'));
-  onBlurSave(sol, () => onUpdate?.({ solution: sol.innerHTML }));
+  onBlurSave(sol, (opts) => onUpdate?.({ solution: sol.innerHTML }, opts));
 
   el.appendChild(lbl);
   el.appendChild(body);
@@ -318,12 +389,12 @@ function renderKlinik(block, onUpdate) {
   titleInp.className   = "lernbox-title-input";
   titleInp.placeholder = t('blocks.ph.clinical_title');
   titleInp.value       = block.title || "";
-  titleInp.addEventListener("blur", () => onUpdate?.({ title: titleInp.value }));
+  titleInp.addEventListener("blur", (opts) => onUpdate?.({ title: titleInp.value }, opts));
   const body = document.createElement("div");
-  body.innerHTML       = normalizeContent(block.content || "");
+  body.innerHTML       = sanitizeRichText(block.content || "");
   body.contentEditable = "true";
   withPlaceholder(body, t('blocks.ph.clinical_content'));
-  onBlurSave(body, () => onUpdate?.({ content: body.innerHTML }));
+  onBlurSave(body, (opts) => onUpdate?.({ content: body.innerHTML }, opts));
   el.appendChild(lbl);
   el.appendChild(titleInp);
   el.appendChild(body);
@@ -339,12 +410,12 @@ function renderInfo(block, onUpdate) {
   titleInp.className   = "lernbox-title-input";
   titleInp.placeholder = t('blocks.ph.info_title');
   titleInp.value       = block.title || "";
-  titleInp.addEventListener("blur", () => onUpdate?.({ title: titleInp.value }));
+  titleInp.addEventListener("blur", (opts) => onUpdate?.({ title: titleInp.value }, opts));
   const body = document.createElement("div");
-  body.innerHTML       = normalizeContent(block.content || "");
+  body.innerHTML       = sanitizeRichText(block.content || "");
   body.contentEditable = "true";
   withPlaceholder(body, t('blocks.ph.info_content'));
-  onBlurSave(body, () => onUpdate?.({ content: body.innerHTML }));
+  onBlurSave(body, (opts) => onUpdate?.({ content: body.innerHTML }, opts));
   el.appendChild(lbl);
   el.appendChild(titleInp);
   el.appendChild(body);
@@ -357,10 +428,10 @@ function renderMuskel(block, onUpdate) {
 
   const nameEl = document.createElement("div");
   nameEl.className       = "muskel-name";
-  nameEl.innerHTML       = block.name || "";
+  nameEl.innerHTML       = sanitizeRichText(block.name || "");
   nameEl.contentEditable = "true";
   withPlaceholder(nameEl, t('blocks.ph.muscle_name'));
-  onBlurSave(nameEl, () => onUpdate?.({ name: nameEl.innerHTML }));
+  onBlurSave(nameEl, (opts) => onUpdate?.({ name: nameEl.innerHTML }, opts));
   el.appendChild(nameEl);
 
   const dl = document.createElement("dl");
@@ -374,10 +445,10 @@ function renderMuskel(block, onUpdate) {
     const dt = document.createElement("dt");
     dt.textContent = label;
     const dd = document.createElement("dd");
-    dd.innerHTML       = block[key] || "";
+    dd.innerHTML       = sanitizeRichText(block[key] || "");
     dd.contentEditable = "true";
     withPlaceholder(dd, t('blocks.ph.muskel_field', { label }));
-    onBlurSave(dd, () => onUpdate?.({ [key]: dd.innerHTML }));
+    onBlurSave(dd, (opts) => onUpdate?.({ [key]: dd.innerHTML }, opts));
     dl.appendChild(dt);
     dl.appendChild(dd);
   });
@@ -394,10 +465,10 @@ function renderQuizBase(block, multi, onUpdate) {
 
   const q = document.createElement("div");
   q.className       = "quiz-question";
-  q.innerHTML       = block.question || "";
+  q.innerHTML       = sanitizeRichText(block.question || "");
   q.contentEditable = "true";
   withPlaceholder(q, t('blocks.ph.question'));
-  onBlurSave(q, () => onUpdate?.({ question: q.innerHTML }));
+  onBlurSave(q, (opts) => onUpdate?.({ question: q.innerHTML }, opts));
   el.appendChild(q);
 
   const opts = document.createElement("div");
@@ -425,12 +496,12 @@ function renderQuizBase(block, multi, onUpdate) {
 
     const text = document.createElement("span");
     text.className       = "quiz-option-text";
-    text.innerHTML       = opt || "";
+    text.innerHTML       = sanitizeRichText(opt || "");
     text.contentEditable = "true";
     withPlaceholder(text, t('blocks.ph.option'));
-    onBlurSave(text, () => {
+    onBlurSave(text, saveOpts => {
       const newOpts = [...opts.querySelectorAll(".quiz-option-text")].map(t => t.innerHTML);
-      onUpdate?.({ options: newOpts });
+      onUpdate?.({ options: newOpts }, saveOpts);
     });
 
     row.appendChild(marker);
@@ -448,10 +519,10 @@ function renderTrueFalse(block, onUpdate) {
 
   const stmt = document.createElement("div");
   stmt.className       = "quiz-question";
-  stmt.innerHTML       = block.statement || "";
+  stmt.innerHTML       = sanitizeRichText(block.statement || "");
   stmt.contentEditable = "true";
   withPlaceholder(stmt, t('blocks.ph.statement'));
-  onBlurSave(stmt, () => onUpdate?.({ statement: stmt.innerHTML }));
+  onBlurSave(stmt, (opts) => onUpdate?.({ statement: stmt.innerHTML }, opts));
   el.appendChild(stmt);
 
   const btns = document.createElement("div");
@@ -460,7 +531,7 @@ function renderTrueFalse(block, onUpdate) {
     const btn = document.createElement("button");
     btn.className   = `tf-btn${block.correct === val ? " tf-btn--active" : ""}`;
     btn.textContent = label;
-    btn.addEventListener("click", () => onUpdate?.({ correct: val }));
+    btn.addEventListener("click", (opts) => onUpdate?.({ correct: val }, opts));
     btns.appendChild(btn);
   });
   el.appendChild(btns);
@@ -479,13 +550,13 @@ function renderLuecke(block, onUpdate) {
 
   const textEl = document.createElement("div");
   textEl.className       = "quiz-question";
-  textEl.innerHTML       = block.text || "";
+  textEl.innerHTML       = sanitizeRichText(block.text || "");
   textEl.contentEditable = "true";
   withPlaceholder(textEl, t('blocks.ph.gap_text'));
-  onBlurSave(textEl, () => {
+  onBlurSave(textEl, opts => {
     const t = textEl.innerHTML;
     const blanks = (t.match(/___/g) || []).map((_, i) => block.blanks?.[i] || "");
-    onUpdate?.({ text: t, blanks });
+    onUpdate?.({ text: t, blanks }, opts);
   });
   el.appendChild(textEl);
 
@@ -500,10 +571,10 @@ function renderLuecke(block, onUpdate) {
     inp.contentEditable = "true";
     inp.className       = "luecke-answer-input";
     inp.textContent     = ans;
-    onBlurSave(inp, () => {
+    onBlurSave(inp, opts => {
       const newBlanks = [...answers.querySelectorAll(".luecke-answer-input")]
         .map(x => x.textContent.trim());
-      onUpdate?.({ blanks: newBlanks });
+      onUpdate?.({ blanks: newBlanks }, opts);
     });
     row.appendChild(lbl);
     row.appendChild(inp);
@@ -527,7 +598,7 @@ function renderZuordnung(block, onUpdate) {
     const left = document.createElement("span");
     left.contentEditable = "true";
     left.className       = "zuordnung-cell";
-    left.innerHTML       = pair.left || "";
+    left.innerHTML       = sanitizeRichText(pair.left || "");
     withPlaceholder(left, t('blocks.ph.left'));
 
     const arrow = document.createElement("span");
@@ -537,15 +608,15 @@ function renderZuordnung(block, onUpdate) {
     const right = document.createElement("span");
     right.contentEditable = "true";
     right.className       = "zuordnung-cell";
-    right.innerHTML       = pair.right || "";
+    right.innerHTML       = sanitizeRichText(pair.right || "");
     withPlaceholder(right, t('blocks.ph.right'));
 
-    const savePairs = () => {
+    const savePairs = opts => {
       const newPairs = [...grid.querySelectorAll(".zuordnung-row")].map(r => {
         const cells = r.querySelectorAll(".zuordnung-cell");
         return { left: cells[0].innerHTML, right: cells[1].innerHTML };
       });
-      onUpdate?.({ pairs: newPairs });
+      onUpdate?.({ pairs: newPairs }, opts);
     };
     onBlurSave(left, savePairs);
     onBlurSave(right, savePairs);
@@ -576,18 +647,18 @@ function renderCheckliste(block, onUpdate) {
 
   const title = document.createElement("div");
   title.className       = "checkliste-title";
-  title.innerHTML       = block.title || "";
+  title.innerHTML       = sanitizeRichText(block.title || "");
   title.contentEditable = "true";
   withPlaceholder(title, t('blocks.ph.checkliste_title'));
-  onBlurSave(title, () => onUpdate?.({ title: title.innerHTML }));
+  onBlurSave(title, (opts) => onUpdate?.({ title: title.innerHTML }, opts));
   el.appendChild(title);
 
   const list = document.createElement("div");
   list.className = "checkliste-items";
 
-  const save = () => onUpdate?.({
+  const save = opts => onUpdate?.({
     items: [...list.querySelectorAll(".checkliste-text")].map(i => i.innerHTML),
-  });
+  }, opts);
 
   const items = block.items?.length ? block.items : [""];
   items.forEach((item, i) => list.appendChild(makeRow(item, i)));
@@ -603,7 +674,7 @@ function renderCheckliste(block, onUpdate) {
 
     const text = document.createElement("span");
     text.className       = "checkliste-text";
-    text.innerHTML       = item || "";
+    text.innerHTML       = sanitizeRichText(item || "");
     text.contentEditable = "true";
     withPlaceholder(text, t('blocks.ph.checkliste_item'));
     onBlurSave(text, save);
@@ -656,10 +727,10 @@ function renderHotspot(block, onUpdate) {
 
   const q = document.createElement("div");
   q.className       = "quiz-question";
-  q.innerHTML       = block.question || "";
+  q.innerHTML       = sanitizeRichText(block.question || "");
   q.contentEditable = "true";
   withPlaceholder(q, t('blocks.ph.hotspot_q'));
-  onBlurSave(q, () => onUpdate?.({ question: q.innerHTML }));
+  onBlurSave(q, (opts) => onUpdate?.({ question: q.innerHTML }, opts));
   el.appendChild(q);
 
   if (!block.src) {
@@ -683,7 +754,7 @@ function renderHotspot(block, onUpdate) {
   imgWrap.style.width = (block.width || 100) + "%";
 
   const img = document.createElement("img");
-  img.src       = block.src;
+  resolveImgSrc(img, block.src);
   img.draggable = false;
   img.className = "hotspot-img img-resizable";
   imgWrap.appendChild(img);
@@ -890,10 +961,51 @@ function withPlaceholder(el, text) {
   sync();
 }
 
+/**
+ * Verdrahtet ein contenteditable-Feld fuer sicheres, laufendes Speichern:
+ *
+ * - "input" (jeder Tastendruck): fn({quiet:true}) patcht das Kursmodell
+ *   sofort still (kein Editor-Rebuild, siehe editor/editor.js#patchBlock) -
+ *   State.getCourse() ist dadurch immer aktuell, auch ohne blur (behebt F03:
+ *   "Text kann trotz Speicheranzeige noch ungesichert sein"). Bewusst OHNE
+ *   erneutes sanitizeRichText(): Tippen selbst kann kein gefaehrliches HTML
+ *   erzeugen, das deckt bereits attachRichTextPaste() (Einfuegen) und der
+ *   Blur-Schritt hier ab - DOMPurify bei jedem Zeichen liefe unnoetig und
+ *   koennte den Cursor durch Normalisierung der Zwischenablage-HTML stoeren.
+ * - "blur": Bereinigen (deckt auch Drag&Drop von HTML ab, nicht nur Paste)
+ *   und finaler, voll reaktiver Commit per fn({quiet:false}) - schliesst die
+ *   Undo-Gruppe der vorangegangenen stillen Patches ab.
+ *
+ * Einziger Ort, an dem alle contenteditable-Felder in dieser Datei ihren
+ * Wert committen (siehe F01/F03/F12).
+ */
 function onBlurSave(el, fn) {
+  attachRichTextPaste(el);
+  el.addEventListener("input", () => fn({ quiet: true }));
   el.addEventListener("blur", () => {
     if (el.innerHTML === "<br>") el.innerHTML = "";
-    fn();
+    el.innerHTML = sanitizeRichText(el.innerHTML);
+    fn({ quiet: false });
+  });
+}
+
+/**
+ * Ersetzt das Standard-Paste-Verhalten: HTML aus der Zwischenablage wird vor
+ * dem Einfuegen bereinigt statt roh uebernommen (sonst koennte z.B. ein
+ * eingefuegtes <img onerror=...> sofort beim Einfuegen ausgeloest werden,
+ * lange bevor blur() greift). Nutzt execCommand als gezielte Uebergangs-
+ * loesung fuer Cursor-Insertion - wird mit dem Rich-Text-Adapter in
+ * Schritt 10 ersetzt, siehe editor/format-toolbar.js fuer denselben Ansatz.
+ */
+function attachRichTextPaste(el) {
+  el.addEventListener("paste", e => {
+    e.preventDefault();
+    const html = e.clipboardData?.getData("text/html");
+    if (html) {
+      document.execCommand("insertHTML", false, sanitizeRichText(html));
+    } else {
+      document.execCommand("insertText", false, e.clipboardData?.getData("text/plain") || "");
+    }
   });
 }
 
@@ -918,12 +1030,16 @@ function buildImageForm(onConfirm) {
   fileBtn.addEventListener("click", () => fileInput.click());
   wrap.appendChild(fileBtn);
 
-  fileInput.addEventListener("change", e => {
+  fileInput.addEventListener("change", async e => {
     const file = e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = ev => onConfirm(ev.target.result);
-    reader.readAsDataURL(file);
+    // Direkt als Asset speichern (Schritt 05) statt als Data-URI durch
+    // FileReader zu schleifen - File ist bereits ein Blob, putAsset()
+    // legt ihn direkt in IndexedDB ab. Vermeidet, dass grosse Bilder
+    // ueberhaupt erst als Base64-String im Speicher/State auftauchen
+    // (Bugfund F02).
+    const id = await putAsset(file);
+    onConfirm(assetRef(id));
   });
 
   const sep = document.createElement("span");
@@ -940,7 +1056,7 @@ function buildImageForm(onConfirm) {
   const btn = document.createElement("button");
   btn.className   = "btn url-form-btn";
   btn.textContent = "OK";
-  const confirm = () => { const v = inp.value.trim(); if (v) onConfirm(v); };
+  const confirm = () => { const v = sanitizeUrl(inp.value.trim()); if (v) onConfirm(v); };
   btn.addEventListener("click", confirm);
   inp.addEventListener("keydown", e => { if (e.key === "Enter") confirm(); });
   wrap.appendChild(btn);
@@ -966,7 +1082,7 @@ function buildUrlForm(label, current, onConfirm) {
   btn.className   = "url-form-btn btn";
   btn.textContent = "OK";
 
-  const confirm = () => { const v = inp.value.trim(); if (v) onConfirm(v); };
+  const confirm = () => { const v = sanitizeUrl(inp.value.trim()); if (v) onConfirm(v); };
   btn.addEventListener("click", confirm);
   inp.addEventListener("keydown", e => { if (e.key === "Enter") confirm(); });
 
@@ -995,16 +1111,16 @@ function makeDragDropZone(el, onLoad) {
   el.addEventListener("dragleave", e => {
     if (!el.contains(e.relatedTarget)) el.classList.remove("drop-zone--active");
   });
-  el.addEventListener("drop", e => {
+  el.addEventListener("drop", async e => {
     if (!isFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation(); // Block-Reorder-Handler im Canvas nicht auslösen
     el.classList.remove("drop-zone--active");
     const file = [...e.dataTransfer.files].find(f => f.type.startsWith("image/"));
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = ev => onLoad(ev.target.result);
-    reader.readAsDataURL(file);
+    // Direkt als Asset speichern statt als Data-URI (siehe buildImageForm weiter oben).
+    const id = await putAsset(file);
+    onLoad(assetRef(id));
   });
 }
 

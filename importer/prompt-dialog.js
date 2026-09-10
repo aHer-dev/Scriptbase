@@ -8,6 +8,7 @@
  */
 
 import { t } from "../i18n.js";
+import { closeOverlay } from "../ui/overlay.js";
 
 const PROMPT_TEMPLATE = `You are a course author. From the script at the end, create a structured online course as HTML files.
 
@@ -196,8 +197,7 @@ function openPromptDialog() {
 function closePromptDialog() {
   const overlay = document.getElementById("prompt-dialog-overlay");
   if (overlay) {
-    overlay.classList.add("prompt-overlay--closing");
-    overlay.addEventListener("animationend", () => overlay.remove(), { once: true });
+    closeOverlay(overlay, "prompt-overlay--closing");
   }
   document.removeEventListener("keydown", onEscKey);
 }

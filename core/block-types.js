@@ -47,7 +47,7 @@ export const BLOCK_TYPES = {
 const DEFAULTS = {
   [BLOCK_TYPES.TEXT]:         { content: "" },
   [BLOCK_TYPES.HEADING]:      { content: "", level: 2 },
-  [BLOCK_TYPES.IMAGE]:        { src: "", alt: "", caption: "" },
+  [BLOCK_TYPES.IMAGE]:        { src: "", alt: "", caption: "", decorative: false },
   [BLOCK_TYPES.YOUTUBE]:      { url: "", title: "" },
   [BLOCK_TYPES.TABLE]:        { rows: [["", ""], ["", ""]] },
   [BLOCK_TYPES.LIST]:         { items: [""], ordered: false },
@@ -76,7 +76,7 @@ export const ALL_BLOCK_TYPES = [
   { type: BLOCK_TYPES.TEXT,         label: "Text",            icon: "type",             group: "inhalt" },
   { type: BLOCK_TYPES.HEADING,      label: "Überschrift",     icon: "heading-1",        group: "inhalt" },
   { type: BLOCK_TYPES.IMAGE,        label: "Bild",            icon: "image",            group: "inhalt" },
-  { type: BLOCK_TYPES.YOUTUBE,      label: "YouTube",         icon: "youtube",          group: "inhalt" },
+  { type: BLOCK_TYPES.YOUTUBE,      label: "YouTube",         icon: "video",            group: "inhalt" },
   { type: BLOCK_TYPES.TABLE,        label: "Tabelle",         icon: "table",            group: "inhalt" },
   { type: BLOCK_TYPES.LIST,         label: "Liste",           icon: "list",             group: "inhalt" },
   { type: BLOCK_TYPES.DIVIDER,      label: "Trenner",         icon: "minus",            group: "inhalt" },
@@ -117,6 +117,19 @@ export function createBlock(type) {
     createdAt: now(),
     ...DEFAULTS[type],
   };
+}
+
+/**
+ * Alt-Text, der tatsächlich ausgegeben werden soll: dekorative Bilder
+ * (Schritt 10, Prüfkriterium Bild-Eigenschaften) sind für Screenreader
+ * absichtlich leer (alt="" ist die korrekte HTML-Semantik dafür), egal
+ * was zuvor als Alt-Text gespeichert war. Zentral hier statt in Editor-
+ * UND Export-Renderer einzeln dieselbe Bedingung duplizieren.
+ * @param {object} block - Bild-Block
+ * @returns {string}
+ */
+export function effectiveImageAlt(block) {
+  return block.decorative ? "" : (block.alt || "");
 }
 
 /**

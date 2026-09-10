@@ -14,5 +14,9 @@ Thumbs.db
 *.tmp
 *.bak
 
+# Node/npm (nur fuer Tests + Vendor-Skript, kein Laufzeit-Bestandteil der App)
+node_modules/
+npm-debug.log*
+
 # Importiertes Kursmaterial (nicht ins öffentliche Repo)
 Dateien/

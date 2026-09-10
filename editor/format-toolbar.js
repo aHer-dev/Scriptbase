@@ -17,8 +17,13 @@ export function initFormatToolbar() {
     <button class="fmt-btn" data-cmd="italic"              title="${t('toolbar.italic')}"><i>I</i></button>
     <button class="fmt-btn" data-cmd="underline"           title="${t('toolbar.underline')}"><u>U</u></button>
     <span class="fmt-sep"></span>
+    <button class="fmt-btn" data-cmd="subscript"           title="${t('toolbar.subscript')}">X<sub>2</sub></button>
+    <button class="fmt-btn" data-cmd="superscript"         title="${t('toolbar.superscript')}">X<sup>2</sup></button>
+    <span class="fmt-sep"></span>
     <button class="fmt-btn" data-cmd="insertUnorderedList" title="${t('toolbar.list_ul')}">≡</button>
     <button class="fmt-btn" data-cmd="insertOrderedList"   title="${t('toolbar.list_ol')}">1.</button>
+    <span class="fmt-sep"></span>
+    <button class="fmt-btn" id="fmt-link-btn"              title="${t('toolbar.link')}">🔗</button>
   `;
   document.body.appendChild(toolbar);
 
@@ -30,6 +35,41 @@ export function initFormatToolbar() {
       e.preventDefault();
       document.execCommand(btn.dataset.cmd, false, null);
     });
+  });
+
+  // Link: bereits verlinkte Auswahl -> aufheben; sonst URL abfragen und
+  // verlinken. Dieselbe prompt()-Konvention wie beim Kapitel-Umbenennen
+  // (sidebar/sidebar.js) statt einer neuen Mini-Dialog-Komponente nur
+  // hierfür. Sanitizing/Protokoll-Prüfung übernimmt DOMPurify beim
+  // nächsten blur() ohnehin zentral (content/sanitize.js, "href" ist dort
+  // bewusst erlaubt - dieselbe Bereinigung gilt für jeden Rich-Text-Link,
+  // egal ob getippt, eingefügt oder hier erzeugt).
+  toolbar.querySelector("#fmt-link-btn").addEventListener("mousedown", e => {
+    e.preventDefault();
+    const sel = window.getSelection();
+    const anchorEl = sel?.anchorNode
+      ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)
+      : null;
+    const existingLink = anchorEl?.closest?.("a");
+
+    if (existingLink) {
+      document.execCommand("unlink", false, null);
+      return;
+    }
+
+    // Auswahl sichern, BEVOR der blockierende prompt() den Fokus übernimmt -
+    // manche Browser leeren die Selection, sobald der native Dialog
+    // erscheint; execCommand("createLink") liefe danach sonst ins Leere
+    // (gefunden beim Testen von Schritt 10: Link erschien im Dialog-Log,
+    // aber nie im Blockinhalt).
+    const range = sel?.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
+    const url = prompt(t('toolbar.link_prompt'), "https://");
+    if (!url || !url.trim()) return;
+    if (range) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    document.execCommand("createLink", false, url.trim());
   });
 
   function reposition() {

@@ -23,11 +23,14 @@ import { createCourse, addChapter } from "../core/course.js";
 import { createChapter } from "../core/chapter.js";
 import { createBlock, BLOCK_TYPES } from "../core/block-types.js";
 import { loadProjectFromFile } from "../core/project-io.js";
+import { loadJSZip } from "../vendor-loader.js";
+import { sanitizeCourse } from "../content/sanitize.js";
+import { convertCourseDataUrisToAssets } from "../storage/assets.js";
+import { IMPORT_LIMITS } from "../config.js";
 import { t } from "../i18n.js";
+import { closeOverlay } from "../ui/overlay.js";
 
-const JSZIP_CDN = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js";
-const SVG_NS    = "http://www.w3.org/2000/svg";
-let jszipPromise = null;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 // ── Public API ──────────────────────────────────────────────────────
 
@@ -44,17 +47,20 @@ export function importZipFile(file) {
   return importZip(file);
 }
 
-// ── Privat ───────────────────────────────────────────────────────────
-
-function openImportDialog() {
+/** Öffnet den Datei-Picker direkt - auch für den Projektstart-Dialog
+ *  (app.js, Schritt 10), nicht nur den Topbar-Button. */
+export function openImportDialog() {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ".zip,.sbcourse,application/zip,application/json";
+  // Schritt 11: neben ZIP/Projektdatei auch einzelne HTML-Dateien annehmen.
+  input.accept = ".zip,.sbcourse,application/zip,application/json,.html,.htm,text/html";
   input.onchange = e => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.name.endsWith(".sbcourse")) {
       loadProjectFromFile(file);
+    } else if (/\.html?$/i.test(file.name)) {
+      importHtmlFile(file);
     } else {
       importZip(file);
     }
@@ -94,6 +100,26 @@ async function importZip(file) {
     if (!entry.dir) fileMap[path] = entry;
   });
 
+  // Ressourcengrenzen (Schritt 03): vor jeder weiteren Verarbeitung pruefen,
+  // damit ein Abbruch das bestehende Projekt garantiert nicht antastet -
+  // an dieser Stelle wurde noch nichts aus den Dateien gelesen.
+  const fileCount = Object.keys(fileMap).length;
+  if (fileCount > IMPORT_LIMITS.maxFiles) {
+    alert(t('importer.too_many_files', { filename: file.name, count: fileCount, limit: IMPORT_LIMITS.maxFiles }));
+    return;
+  }
+  // JSZip._data.uncompressedSize ist nicht offiziell dokumentiert, aber seit
+  // Jahren stabiler Bestandteil des Zip-Objekts und die einzige Moeglichkeit,
+  // die entpackte Groesse ohne vorheriges volles Entpacken abzuschaetzen.
+  // Ist sie ausnahmsweise nicht verfuegbar, greift stattdessen die laufende
+  // Pruefung waehrend des Entpackens weiter unten.
+  const estimatedBytes = Object.values(fileMap)
+    .reduce((sum, entry) => sum + (entry._data?.uncompressedSize || 0), 0);
+  if (estimatedBytes > IMPORT_LIMITS.maxUncompressedBytes) {
+    alert(t('importer.too_large', { filename: file.name, limitMb: Math.round(IMPORT_LIMITS.maxUncompressedBytes / 1048576) }));
+    return;
+  }
+
   // Kurstitel + Kapitelliste ermitteln
   let courseTitle = file.name.replace(/\.zip$/i, "");
   let chapters = [];
@@ -118,20 +144,38 @@ async function importZip(file) {
   // Kurs aufbauen
   const course  = createCourse(courseTitle);
   const report  = newReport();
+  let decodedBytes = 0;
 
   for (const { title: titleHint, href } of chapters) {
     const htmlEntry = resolveFile(fileMap, href);
     if (!htmlEntry) {
       console.warn(`Importer: HTML-Datei nicht gefunden: ${href}`);
       report.missing.push(href);
+      noteFinding(report, "error", t('importer.finding_missing_page', { href }));
       continue;
     }
-    const html = new TextDecoder("utf-8").decode(await htmlEntry.async("arraybuffer"));
+    const htmlBuffer = await htmlEntry.async("arraybuffer");
+    const html = new TextDecoder("utf-8").decode(htmlBuffer);
     const chapterTitle = titleHint || extractHtmlTitle(html) || hrefToTitle(href);
+    // Schritt 11: alle Befunde waehrend dieser Seite tragen deren Titel -
+    // bei einer spaeter in mehrere Abschnitte zerlegten Einzelseite (siehe
+    // "sections" unten) ist das der Titel der GESAMTEN Quellseite, nicht
+    // des einzelnen Abschnitts (der steht erst nach dem Walk fest).
+    report.currentChapterTitle = chapterTitle;
     // Bilder und Stylesheets vorab aus der ZIP holen – der Block-Walk
     // selbst ist synchron und kann nicht nachladen.
     const assets = await loadAssets(fileMap, html, htmlEntry.name, report);
     report.assetBytes += assets.bytes;
+
+    // Laufende Groessenpruefung (Schritt 03): die Vorab-Schaetzung oben kann
+    // fehlen oder zu niedrig sein; hier zaehlen die tatsaechlich entpackten
+    // Bytes. Bei Ueberschreitung sofort abbrechen, OHNE State.setCourse() -
+    // das bestehende Projekt bleibt dadurch unangetastet.
+    decodedBytes += htmlBuffer.byteLength + assets.bytes;
+    if (decodedBytes > IMPORT_LIMITS.maxUncompressedBytes) {
+      alert(t('importer.too_large', { filename: file.name, limitMb: Math.round(IMPORT_LIMITS.maxUncompressedBytes / 1048576) }));
+      return;
+    }
 
     // Eine Seite mit mehreren Abschnitten kann in Kapitel zerfallen.
     // Nur anbieten, wenn das Paket selbst nur eine Seite mitbringt –
@@ -165,8 +209,107 @@ async function importZip(file) {
     return;
   }
 
-  State.setCourse(course);
+  detectEmptyAnswers(course, report);
+  detectInternalLinks(course, report, chapters.map(c => c.href));
+
+  // Schritt 11: Vorschau vor der Übernahme - der bestehende Kurs (falls
+  // vorhanden) bleibt unangetastet, solange hier nicht bestätigt wird.
+  const confirmed = await showImportPreview(course, report);
+  if (!confirmed) return;
+
+  // Eingebettete Bild-Data-URIs (aus loadAssets(), siehe resolveImageSrc())
+  // in IndexedDB-Assets umwandeln, BEVOR der Kurs aktiv wird (Schritt 05,
+  // Bugfund F02: sonst landet die komplette Data-URI weiterhin im
+  // gespeicherten Dokument und sprengt frueher oder spaeter die Groesse).
+  // Der Parser selbst bleibt synchron/unveraendert - diese Umwandlung laeuft
+  // erst auf dem fertigen Kursobjekt, nicht waehrend des HTML-Walks.
+  let assetCourse;
+  try {
+    assetCourse = await convertCourseDataUrisToAssets(course);
+  } catch (e) {
+    console.error("Asset-Umwandlung nach Import fehlgeschlagen:", e);
+    alert(t('importer.zip_error', { filename: file.name }));
+    return;
+  }
+
+  // Bereinigen (F01) unmittelbar bevor der importierte Kurs aktiv wird - der
+  // Block-Walk (collectBlocks() etc.) uebernimmt Attribute aus fremdem HTML
+  // teils direkt in Blockfelder.
+  State.setCourse(sanitizeCourse(assetCourse));
   finishReport(report, course);
+  storeLastImportReport(report, course);
+}
+
+/**
+ * Importiert eine einzelne HTML-Datei ohne ZIP (Schritt 11) - derselbe
+ * Block-Walk wie beim ZIP-Import (htmlToChapters()/htmlToBlocks()), nur
+ * ohne fileMap: referenzierte Bilder/Stylesheets sind hier zwangsläufig
+ * nicht auflösbar (keine Begleitdateien) und laufen über denselben
+ * "fehlendes Asset"-Befund wie ein beschädigtes ZIP - kein Sonderfall,
+ * kein stiller Verlust.
+ * @param {File} file
+ */
+async function importHtmlFile(file) {
+  if (State.getCourse()) {
+    const ok = confirm(t('importer.replace_confirm', { filename: file.name }));
+    if (!ok) return;
+  }
+
+  let html;
+  try {
+    html = await file.text();
+  } catch {
+    alert(t('importer.zip_error', { filename: file.name }));
+    return;
+  }
+  if (html.length > IMPORT_LIMITS.maxUncompressedBytes) {
+    alert(t('importer.too_large', { filename: file.name, limitMb: Math.round(IMPORT_LIMITS.maxUncompressedBytes / 1048576) }));
+    return;
+  }
+
+  const report = newReport();
+  const assets = emptyAssets();
+  const fallbackTitle = file.name.replace(/\.html?$/i, "");
+  const courseTitle = extractHtmlTitle(html) || fallbackTitle;
+  report.currentChapterTitle = courseTitle;
+
+  const course = createCourse(courseTitle);
+  const sections = htmlToChapters(html, report, assets);
+  if (sections) {
+    sections.forEach((sec, i) => {
+      const chapter = createChapter(sec.title, i);
+      chapter.blocks = sec.blocks;
+      addChapter(course, chapter);
+    });
+  } else {
+    const blocks = htmlToBlocks(html, report, assets);
+    const chapter = createChapter(courseTitle, 0);
+    chapter.blocks = blocks;
+    addChapter(course, chapter);
+  }
+
+  if (course.chapters.length === 0) {
+    alert(t('importer.no_chapters'));
+    return;
+  }
+
+  detectEmptyAnswers(course, report);
+
+  const confirmed = await showImportPreview(course, report);
+  if (!confirmed) return;
+
+  let assetCourse;
+  try {
+    assetCourse = await convertCourseDataUrisToAssets(course);
+  } catch (e) {
+    console.error("Asset-Umwandlung nach Import fehlgeschlagen:", e);
+    alert(t('importer.zip_error', { filename: file.name }));
+    return;
+  }
+
+  State.setCourse(sanitizeCourse(assetCourse));
+  finishReport(report, course);
+  storeLastImportReport(report, course);
 }
 
 // ── ZIP-Hilfsfunktionen ──────────────────────────────────────────────
@@ -741,10 +884,91 @@ function collectAtmBlocks(el, ctx) {
   /** Prüft ein Teilwort, aber nur innerhalb von atm-* Klassen. */
   const atm = sub => classes.some(c => c.startsWith("atm-") && c.includes(sub));
 
-  // Platzhalter & Navigation überspringen
-  if (atm("bild") || atm("video") || atm("nav")) {
+  // Navigation ist reines Bedienzeug und fliegt immer raus
+  if (atm("nav")) {
     noteSkipped(ctx.report, "." + classes.find(c => c.startsWith("atm-")));
     return [];
+  }
+
+  // Bildbox — atm-bild
+  // Die Vorlage kennt zwei Zustaende: die leere Platzhalter-Box mit
+  // Suchbegriffen und, als .hat-bild, die fertige Abbildung mit Titel und
+  // Quellenangabe. Nur die leere ist wegwerfbar.
+  // Exakt geprueft, damit die Teile der Box (.atm-bild-titel, -quelle) nicht
+  // selbst als leere Bildbox gelten und ihren Text verlieren.
+  if (classes.includes("atm-bild")) {
+    const img = el.querySelector("img");
+    const src = img ? resolveImageSrc(img.getAttribute("src"), ctx) : "";
+    if (!src) {
+      notePlaceholder(ctx.report, ".atm-bild");
+      return [];
+    }
+    const block   = createBlock(BLOCK_TYPES.IMAGE);
+    block.src     = src;
+    block.alt     = img.getAttribute("alt") || "";
+    block.caption = [
+      el.querySelector(".atm-bild-titel")?.textContent.trim(),
+      el.querySelector(".atm-bild-quelle")?.textContent.trim(),
+    ].filter(Boolean).join(" – ");
+    return [block];
+  }
+
+  // Videobox — atm-video: dasselbe Muster, echter Link statt echtem Bild
+  if (classes.includes("atm-video")) {
+    const link = [...el.querySelectorAll("a[href]")]
+      .map(a => a.getAttribute("href") || "")
+      .find(href => /youtube\.com|youtu\.be/i.test(href));
+    if (!link) {
+      notePlaceholder(ctx.report, ".atm-video");
+      return [];
+    }
+    const block = createBlock(BLOCK_TYPES.YOUTUBE);
+    block.url   = link;
+    block.title = el.querySelector(".atm-video-titel")?.textContent.trim() || "";
+    return [block];
+  }
+
+  // Muskeldatenblatt — atm-muskel
+  if (atm("muskel")) {
+    const block = createBlock(BLOCK_TYPES.MUSKEL);
+    block.name  = el.querySelector("h3, h4, h5")?.textContent.trim() || "";
+    const FELDER = { ursprung: 1, ansatz: 1, funktion: 1, innervation: 1 };
+    const rest = [];
+    el.querySelectorAll("dt").forEach(dt => {
+      const label = dt.textContent.trim();
+      const key   = label.toLowerCase().replace(/[:\s]+$/, "");
+      const dd    = dt.nextElementSibling;
+      if (!dd || dd.tagName.toLowerCase() !== "dd") return;
+      if (FELDER[key]) block[key] = dd.innerHTML.trim();
+      // Die Vorlage kennt auch Felder wie "Anteile" oder "Reflex", fuer die
+      // der Blocktyp keine Spalte hat. Ohne Auffangen fielen sie lautlos weg.
+      else rest.push(`<strong>${escapeHtml(label)}</strong> ${dd.innerHTML.trim()}`);
+    });
+    if (rest.length === 0) return [block];
+    const extra = createBlock(BLOCK_TYPES.TEXT);
+    extra.content = rest.join("<br>");
+    return [block, extra];
+  }
+
+  // Selbsttest-Container — atm-quiz mit .atm-frage darin
+  // Der Container buendelt in der Vorlage mehrere Fragen, die ihr eigenes
+  // Antwortformat mitbringen. Wird er selbst zur Frage gemacht, faellt das
+  // ganze Kapitel auf einen Block mit leeren Optionen zusammen.
+  if (atm("quiz") && el.querySelector(".atm-frage")) {
+    const blocks = [];
+    // Das Wort "Selbsttest" steht in der Vorlage nur im CSS (::before).
+    // Ohne Ergaenzung bliebe die Ueberschrift als "zu den Grundlagen" stehen.
+    const clone = el.cloneNode(true);
+    const head  = clone.querySelector(":scope > h3, :scope > h4");
+    if (head) {
+      const text  = head.textContent.trim();
+      const block = createBlock(BLOCK_TYPES.HEADING);
+      block.level   = 3;
+      block.content = /^selbsttest/i.test(text) ? text : `Selbsttest ${text}`;
+      blocks.push(block);
+      head.remove();
+    }
+    return blocks.concat(collectChildBlocks(clone, ctx));
   }
 
   // MC (1 richtig) — atm-quiz
@@ -812,17 +1036,17 @@ function collectAtmBlocks(el, ctx) {
   ];
   for (const [pattern, blockType] of LERNBOX_MAP) {
     if (!atm(pattern)) continue;
-    const block = createBlock(blockType);
-    const heading = el.querySelector("h3, h4, h5");
-    if ("title" in block && heading) {
-      block.title = heading.textContent.trim();
-      const clone = el.cloneNode(true);
-      clone.querySelector("h3, h4, h5")?.remove();
-      block.content = clone.innerHTML.trim();
-    } else {
-      const inner = el.querySelector(".content, .text, p");
-      block.content = (inner?.innerHTML ?? el.innerHTML).trim();
-    }
+    const block   = createBlock(blockType);
+    const clone   = el.cloneNode(true);
+    const heading = clone.querySelector("h3, h4, h5");
+    // Die Titelzeile der Box baut der Export aus dem Blocktyp neu auf. Bleibt
+    // sie zusaetzlich im Inhalt stehen, steht der Titel hinterher doppelt da.
+    heading?.remove();
+    if ("title" in block && heading) block.title = heading.textContent.trim();
+    // Kein blosses "p" mehr als Inhalt: das warf bei mehreren Absaetzen
+    // alles ausser dem ersten weg.
+    const inner = clone.querySelector(".content, .text");
+    block.content = (inner?.innerHTML ?? clone.innerHTML).trim();
     return [block];
   }
 
@@ -1393,34 +1617,145 @@ function stripTags(html) {
   return String(html).replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
 }
 
+// ── Leere Antworten (Schritt 11, Prüfkriterium) ─────────────────────
+// Läuft NACH dem Block-Walk über den fertigen Kurs - ein einziger, dafür
+// vollständiger Durchgang statt Prüfungen an jeder einzelnen Stelle im
+// Walk zu verstreuen, die Fragen-artige Blöcke erzeugen kann (eigener
+// Export, Fremdformat-Muster, u.a. - siehe scormExportToBlock() und
+// collectAtmBlocks()). Deckt damit auch bereits in der Quelldatei leere
+// Antworten ab, unabhängig davon, welcher Codepfad den Block erzeugt hat.
+
+function isEmptyAnswerText(raw) {
+  return stripTags(raw || "").length === 0;
+}
+
+function detectEmptyAnswers(course, report) {
+  course.chapters.forEach(chapter => {
+    report.currentChapterTitle = chapter.title;
+    chapter.blocks.forEach(block => {
+      switch (block.type) {
+        case BLOCK_TYPES.QUIZ:
+        case BLOCK_TYPES.QUIZ_MULTI: {
+          const emptyCount = (block.options || []).filter(isEmptyAnswerText).length;
+          if (emptyCount > 0) noteEmptyAnswer(report, block.type, t('importer.finding_empty_options', { count: emptyCount }));
+          break;
+        }
+        case BLOCK_TYPES.LUECKE: {
+          const emptyCount = (block.blanks || []).filter(isEmptyAnswerText).length;
+          if (emptyCount > 0) noteEmptyAnswer(report, block.type, t('importer.finding_empty_blanks', { count: emptyCount }));
+          break;
+        }
+        case BLOCK_TYPES.ZUORDNUNG: {
+          const emptyCount = (block.pairs || []).filter(p => isEmptyAnswerText(p?.left) || isEmptyAnswerText(p?.right)).length;
+          if (emptyCount > 0) noteEmptyAnswer(report, block.type, t('importer.finding_empty_pairs', { count: emptyCount }));
+          break;
+        }
+      }
+    });
+  });
+  report.currentChapterTitle = null;
+}
+
+function noteEmptyAnswer(report, blockType, message) {
+  if (!report) return;
+  report.emptyAnswers[blockType] = (report.emptyAnswers[blockType] || 0) + 1;
+  noteFinding(report, "warn", message);
+}
+
+// ── Interne Verweise (Schritt 11) ───────────────────────────────────
+// ScriptBase-Kurse sind eine einzelne SCO-Seite (Schritt 07) ohne
+// klickbare Kapitel-zu-Kapitel-Links im Inhalt - ein `<a href="02.html">`
+// aus einer mehrseitigen Fremdquelle liefe sonst stillschweigend ins
+// Leere (sanitizeUrl() lässt ohnehin nur "./"/"../"-Pfade durch, ein
+// bloßes "02.html" würde schon dort lautlos zu "" werden, siehe
+// content/sanitize.js). Statt eine neue Kapitel-Verweis-Syntax im Reader
+// einzuführen (eigenständiges Feature, nicht Umfang dieses Schritts),
+// wird der Verweis hier VOR der Bereinigung erkannt und als Befund
+// gemeldet - sichtbar statt lautlos verloren.
+
+function collectStrings(value, out) {
+  if (typeof value === "string") { out.push(value); return; }
+  if (Array.isArray(value)) { value.forEach(v => collectStrings(v, out)); return; }
+  if (value && typeof value === "object") { Object.values(value).forEach(v => collectStrings(v, out)); }
+}
+
+function detectInternalLinks(course, report, knownHrefs) {
+  const hrefSet = new Set((knownHrefs || []).filter(Boolean).map(h => h.split("#")[0]));
+  if (hrefSet.size === 0) return;
+  course.chapters.forEach(chapter => {
+    report.currentChapterTitle = chapter.title;
+    const strings = [];
+    chapter.blocks.forEach(b => collectStrings(b, strings));
+    const seenThisChapter = new Set();
+    strings.forEach(s => {
+      for (const m of s.matchAll(/href="([^"]+)"/g)) {
+        const target = m[1].split("#")[0];
+        if (hrefSet.has(target) && !seenThisChapter.has(target)) {
+          seenThisChapter.add(target);
+          report.internalLinks[target] = (report.internalLinks[target] || 0) + 1;
+          noteFinding(report, "info", t('importer.finding_internal_link', { target }));
+        }
+      }
+    });
+  });
+  report.currentChapterTitle = null;
+}
+
 // ── Import-Report ────────────────────────────────────────────────────
 
 function newReport() {
   return {
     byType: {},
     skipped: {},        // bewusst verworfenes Chrome
+    placeholders: {},   // leere Autoren-Platzhalter (Bild/Video ohne Inhalt)
     missing: [],        // im ZIP nicht gefundene HTML-Seiten
     missingAssets: {},  // referenziert, aber nicht im Paket
     lostMedia: {},      // Audio/Video – kein passender Blocktyp
     assetBytes: 0,      // Umfang der eingebetteten Bilder
+    // Schritt 11: dauerhaft einsehbarer, pro Kapitel verknüpfter Bericht -
+    // ergänzt die obigen (rein aggregierten) Zähler, ersetzt sie nicht,
+    // damit die bestehende Konsolen-Zusammenfassung unverändert bleibt.
+    findings: [],          // [{ severity: 'warn'|'error', chapter, message }]
+    currentChapterTitle: null,
+    emptyAnswers: {},      // Blocktyp -> Anzahl
+    internalLinks: {},     // Ziel-href -> Anzahl
   };
 }
 
-/** Blocktyp-Zaehler leeren – nach einer verworfenen Probezerlegung. */
+/**
+ * Merkt einen dauerhaft einsehbaren, kapitelbezogenen Befund vor (Schritt 11,
+ * Prüfkriterium: "Probleme sind ohne Entwicklerkonsole auffindbar"). Wird
+ * zusätzlich zu den bestehenden aggregierten Zählern aufgerufen, nie
+ * stattdessen - siehe Datei-Kommentar zu den einzelnen note*()-Funktionen.
+ */
+function noteFinding(report, severity, message) {
+  if (!report) return;
+  report.findings.push({ severity, chapter: report.currentChapterTitle, message });
+}
+
+/**
+ * Zaehler leeren – nach einer verworfenen Probezerlegung. Auch das Verworfene
+ * muss weg, sonst zaehlt der zweite Durchlauf alles ein zweites Mal.
+ */
 function resetReport(report) {
-  if (report) report.byType = {};
+  if (!report) return;
+  report.byType = {};
+  report.skipped = {};
+  report.placeholders = {};
 }
 
 /** Bild referenziert, aber nicht auffindbar oder kein bekanntes Format. */
 function noteMissingAsset(report, src) {
   if (!report) return;
   report.missingAssets[src] = (report.missingAssets[src] || 0) + 1;
+  noteFinding(report, "warn", t('importer.finding_missing_asset', { src }));
 }
 
 /** Medien-Inhalt, für den ScriptBase keinen Blocktyp hat. */
 function noteLostMedia(report, src) {
   if (!report) return;
   report.lostMedia[src] = (report.lostMedia[src] || 0) + 1;
+  noteFinding(report, "warn", t('importer.finding_lost_media', { src }));
 }
 
 function countBlock(report, type) {
@@ -1431,6 +1766,18 @@ function countBlock(report, type) {
 function noteSkipped(report, label) {
   if (!report) return;
   report.skipped[label] = (report.skipped[label] || 0) + 1;
+  noteFinding(report, "info", t('importer.finding_skipped', { label }));
+}
+
+/**
+ * Leerer Autoren-Platzhalter – eine Bild- oder Videobox, die nie gefuellt
+ * wurde. Zaehlt getrennt von Bedienelementen, weil hier Inhalt fehlt, den
+ * jemand noch nachtragen wollte.
+ */
+function notePlaceholder(report, label) {
+  if (!report) return;
+  report.placeholders[label] = (report.placeholders[label] || 0) + 1;
+  noteFinding(report, "warn", t('importer.finding_placeholder', { label }));
 }
 
 /**
@@ -1445,6 +1792,10 @@ function finishReport(report, course) {
   if (Object.keys(report.skipped).length) {
     console.info("Bewusst übersprungen (Navigation, Icons, Bedienelemente):");
     console.table(report.skipped);
+  }
+  if (Object.keys(report.placeholders).length) {
+    console.info("Leere Platzhalter der Vorlage (nie gefüllt) – nicht übernommen:");
+    console.table(report.placeholders);
   }
   if (Object.keys(report.missingAssets).length) {
     console.warn("Bilder referenziert, aber nicht im Paket gefunden:");
@@ -1470,6 +1821,7 @@ function showImportReport(chapters, blocks, report) {
   document.getElementById("import-report")?.remove();
 
   const skippedCount = Object.values(report.skipped).reduce((a, b) => a + b, 0);
+  const placeholders = Object.values(report.placeholders).reduce((a, b) => a + b, 0);
   const lostCount    = Object.keys(report.missingAssets).length
                      + Object.keys(report.lostMedia).length;
   const el = document.createElement("div");
@@ -1481,32 +1833,135 @@ function showImportReport(chapters, blocks, report) {
     <span>${escapeHtml(t('importer.report_body', { chapters, blocks }))}</span>
     ${report.assetBytes ? `<span class="import-report-sub">${escapeHtml(t('importer.report_assets', { size: formatKB(report.assetBytes) }))}</span>` : ""}
     ${lostCount ? `<span class="import-report-warn">${escapeHtml(t('importer.report_lost', { count: lostCount }))}</span>` : ""}
+    ${placeholders ? `<span class="import-report-sub">${escapeHtml(t('importer.report_placeholders', { count: placeholders }))}</span>` : ""}
     ${skippedCount ? `<span class="import-report-sub">${escapeHtml(t('importer.report_skipped', { count: skippedCount }))}</span>` : ""}
   `;
   document.body.appendChild(el);
 
-  const close = () => {
-    el.classList.add("import-report--closing");
-    el.addEventListener("animationend", () => el.remove(), { once: true });
-  };
-  el.addEventListener("click", close);
+  const close = () => closeOverlay(el, "import-report--closing");
+  // Klick oeffnet den vollstaendigen, dauerhaft einsehbaren Bericht
+  // (Schritt 11) statt die Einblendung nur wegzuklicken - sie verschwindet
+  // ohnehin von selbst; ein Klick ist damit immer "mehr sehen wollen".
+  el.addEventListener("click", () => {
+    close();
+    if (lastImportReport) showImportReportDialog(lastImportReport.report, lastImportReport.courseTitle);
+  });
   setTimeout(close, 8000);
 }
 
-// ── JSZip laden ──────────────────────────────────────────────────────
+// ── Import-Vorschau + dauerhaft einsehbarer Bericht (Schritt 11) ────
 
-function loadJSZip() {
-  if (window.JSZip) return Promise.resolve(window.JSZip);
-  if (jszipPromise) return jszipPromise;
-  jszipPromise = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = JSZIP_CDN;
-    script.onload  = () => resolve(window.JSZip);
-    script.onerror = () => {
-      jszipPromise = null;
-      reject(new Error("JSZip konnte nicht geladen werden."));
-    };
-    document.head.appendChild(script);
+function severityIcon(sev) {
+  return sev === "error" ? "⛔" : sev === "warn" ? "⚠" : "ℹ";
+}
+
+function renderFindingsList(findings) {
+  if (findings.length === 0) {
+    return `<p class="import-findings-empty">${escapeHtml(t('importer.preview_no_findings'))}</p>`;
+  }
+  return `<ul class="import-findings-list">${findings.map(f => `
+    <li class="import-finding import-finding--${f.severity}">
+      <span class="import-finding-icon">${severityIcon(f.severity)}</span>
+      <span class="import-finding-text">${f.chapter ? `<strong>${escapeHtml(f.chapter)}:</strong> ` : ""}${escapeHtml(f.message)}</span>
+    </li>`).join("")}</ul>`;
+}
+
+/**
+ * Vorschau VOR der Übernahme (Schritt 11, Prüfkriterium: Probleme müssen
+ * ohne Entwicklerkonsole auffindbar sein, bevor sie im Kurs landen).
+ * @returns {Promise<boolean>} true = übernehmen, false = abbrechen
+ */
+function showImportPreview(course, report) {
+  return new Promise(resolve => {
+    const overlay = document.createElement("div");
+    overlay.className = "confirm-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", t('importer.preview_title'));
+
+    const totalBlocks = course.chapters.reduce((sum, c) => sum + c.blocks.length, 0);
+
+    overlay.innerHTML = `
+      <div class="confirm-dialog confirm-dialog--wide import-preview">
+        <h2 class="confirm-dialog-title">${escapeHtml(t('importer.preview_title'))}</h2>
+        <p class="confirm-dialog-text">${escapeHtml(t('importer.preview_summary', { title: course.title, chapters: course.chapters.length, blocks: totalBlocks }))}</p>
+        <div class="import-preview-chapters">
+          <ol>
+            ${course.chapters.map(c => `<li><span>${escapeHtml(c.title)}</span><span class="import-preview-count">${escapeHtml(t('importer.preview_block_count', { count: c.blocks.length }))}</span></li>`).join("")}
+          </ol>
+        </div>
+        <div class="import-preview-findings-header">${escapeHtml(t('importer.preview_findings_label', { count: report.findings.length }))}</div>
+        <div class="import-preview-findings">${renderFindingsList(report.findings)}</div>
+        <div class="confirm-dialog-actions">
+          <button class="btn confirm-cancel">${escapeHtml(t('importer.preview_cancel'))}</button>
+          <button class="btn btn-primary confirm-ok">${escapeHtml(t('importer.preview_confirm'))}</button>
+        </div>
+      </div>`;
+
+    document.body.appendChild(overlay);
+
+    function close(result) {
+      closeOverlay(overlay, "confirm-overlay--closing");
+      document.removeEventListener("keydown", onKey);
+      resolve(result);
+    }
+    function onKey(e) { if (e.key === "Escape") close(false); }
+
+    overlay.querySelector(".confirm-cancel").addEventListener("click", () => close(false));
+    overlay.querySelector(".confirm-ok").addEventListener("click", () => close(true));
+    document.addEventListener("keydown", onKey);
+    overlay.querySelector(".confirm-ok").focus();
   });
-  return jszipPromise;
+}
+
+let lastImportReport = null;
+
+/** Merkt den zuletzt erzeugten Bericht - dauerhaft (bis zum nächsten Import
+ *  oder Neuladen) über einen kleinen Statusleisten-Button einsehbar. */
+function storeLastImportReport(report, course) {
+  lastImportReport = { report, courseTitle: course.title };
+  updateReportIndicator();
+}
+
+function updateReportIndicator() {
+  const statusbar = document.getElementById("statusbar");
+  let btn = document.getElementById("btn-import-report");
+  if (!lastImportReport) { btn?.remove(); return; }
+  if (!btn) {
+    btn = document.createElement("button");
+    btn.id = "btn-import-report";
+    btn.className = "btn-import-report-indicator";
+    btn.addEventListener("click", () => showImportReportDialog(lastImportReport.report, lastImportReport.courseTitle));
+    statusbar?.appendChild(btn);
+  }
+  btn.textContent = t('importer.report_reopen_button', { count: lastImportReport.report.findings.length });
+  btn.title = t('importer.report_reopen_title');
+}
+
+function showImportReportDialog(report, courseTitle) {
+  const overlay = document.createElement("div");
+  overlay.className = "confirm-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", t('importer.report_reopen_title'));
+  overlay.innerHTML = `
+    <div class="confirm-dialog confirm-dialog--wide import-preview">
+      <h2 class="confirm-dialog-title">${escapeHtml(t('importer.report_reopen_title'))}</h2>
+      <p class="confirm-dialog-text">${escapeHtml(t('importer.report_reopen_text', { title: courseTitle }))}</p>
+      <div class="import-preview-findings">${renderFindingsList(report.findings)}</div>
+      <div class="confirm-dialog-actions">
+        <button class="btn btn-primary confirm-ok">${escapeHtml(t('importer.report_close'))}</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+
+  function close() {
+    closeOverlay(overlay, "confirm-overlay--closing");
+    document.removeEventListener("keydown", onKey);
+  }
+  function onKey(e) { if (e.key === "Escape") close(); }
+  overlay.querySelector(".confirm-ok").addEventListener("click", close);
+  overlay.addEventListener("click", e => { if (e.target === overlay) close(); });
+  document.addEventListener("keydown", onKey);
+  overlay.querySelector(".confirm-ok").focus();
 }

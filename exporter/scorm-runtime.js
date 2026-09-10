@@ -1,9 +1,21 @@
 /**
  * exporter/scorm-runtime.js – SCORM-Tracking-Script
  * ===================================================
- * Wird als shared/scorm.js in die ZIP geschrieben und in jede Seite eingebunden.
+ * Wird als shared/scorm.js in die ZIP geschrieben und in das eine
+ * permanente index.html eingebunden (Schritt 07: genau ein SCO für den
+ * gesamten Kurs, siehe player/player-runtime.js für den Seitenwechsel
+ * INNERHALB dieser einen Seite).
  *
- * WICHTIG: Dies ist KEIN normales Modul – der Inhalt ist ein String.
+ * WICHTIG: Dies ist KEIN normales Modul – der Inhalt ist ein String, der
+ * erst im exportierten Kurs im Lerner-Browser läuft (kein Modulsystem dort,
+ * ES5 für ältere LMS-Browser). Die fachliche Logik spiegelt bewusst drei
+ * echte, direkt getestete ES-Module (Schritt 08) - bei Änderungen IMMER
+ * beide Seiten anpassen, sonst drohen sie auseinanderzulaufen:
+ *   player/assessment.js  → summarize() hier
+ *   scorm/adapter.js      → mapStatus()/updateStatus() hier
+ *   scorm/resume-codec.js → encodeSuspendData()/decodeSuspendData() hier
+ * tests/assessment-scoring.test.js führt DIESEN String selbst in einer
+ * node:vm-Sandbox aus (nicht nur die Module), deckt Drift dadurch ab.
  *
  * Die Schalter aus config.js werden hier tatsächlich ausgewertet:
  *   scoreTracking      Punktestand an das LMS melden?
@@ -11,6 +23,19 @@
  *   completionTrigger  wann gilt er als abgeschlossen?
  *   minimumTime        Mindestverweildauer in Sekunden
  *   bookmarking        Lerner an der zuletzt besuchten Seite fortsetzen
+ *
+ * Bugfunde F06/F07/F08 (Schritt 08):
+ *   F06a - Nenner war "bisher beantwortete Fragen" statt der Gesamtzahl im
+ *          Kurs (CFG.totalQuestions, aus player/assessment.js#collectQuestionIds()
+ *          zur Exportzeit ermittelt) - eine richtige Antwort ergab so sofort 100%.
+ *   F06b - markCompleted() und submitSuccess() schrieben nacheinander
+ *          unterschiedliche Werte in dasselbe Statusfeld. updateStatus()
+ *          ist jetzt die EINZIGE Stelle, die cmi.core.lesson_status setzt.
+ *   F07  - cmi.interactions._count wurde ignoriert, neue Berichte begannen
+ *          immer bei Index 0. init() liest den Zähler jetzt zuerst.
+ *   F08  - eine fehlgeschlagene LMSInitialize wurde nicht geprüft, es wurde
+ *          trotzdem weitergeschrieben. init() prüft den Rückgabewert und
+ *          schaltet sonst in einen wirkungslosen Standalone-Modus.
  *
  * Abhängigkeiten: config.js
  */
@@ -24,10 +49,13 @@ import { SCORM } from "../config.js";
  * der Editor kennt die konfigurierte Version, der Lerner-Browser nicht.
  *
  * @param {object} [cfg] Überschreibt einzelne Werte aus config.js
+ * @param {{totalQuestions?: number}} [courseInfo] kursweite, zur Exportzeit
+ *   feststehende Fakten - siehe player/assessment.js#collectQuestionIds()
  * @returns {string} Inhalt für shared/scorm.js
  */
-export function buildScormRuntime(cfg = {}) {
+export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   const c = { ...SCORM, ...cfg };
+  const totalQuestions = Number.isInteger(courseInfo.totalQuestions) ? courseInfo.totalQuestions : 0;
 
   const config = JSON.stringify({
     scoreTracking:     c.scoreTracking !== false,
@@ -35,6 +63,7 @@ export function buildScormRuntime(cfg = {}) {
     completionTrigger: c.completionTrigger || "on_page_load",
     minimumTime:       typeof c.minimumTime === "number" ? c.minimumTime : null,
     bookmarking:       c.bookmarking !== false,
+    totalQuestions:    totalQuestions,
   });
 
   return `// ScriptBase SCORM Runtime
@@ -42,40 +71,72 @@ export function buildScormRuntime(cfg = {}) {
   "use strict";
 
   var CFG = ${config};
+  var CHECKPOINT_MS = 30000; // regelmaessige Zwischensicherung waehrend der Sitzung
 
-  var api        = null;
-  var apiVersion = null;
-  var results    = [];        // true/false je beantworteter Frage
-  var n          = 0;         // laufender cmi.interactions Index
-  var startedAt  = Date.now();
-  var completed  = false;
-  var timer      = null;
+  var api           = null;
+  var apiVersion    = null;
+  var initialized   = false;  // F08: LMSInitialize hat TATSAECHLICH "true" geliefert
+  var finished      = false;  // "einmaliges Beenden" - mehrfache Trigger duerfen nicht doppelt aufraeumen
+  var browseMode    = false;  // review/browse: nur ansehen, nichts fortschreiben
+  var answers       = {};     // questionId -> {correct, submitted} - siehe player/learner-state.js
+  var lastChapterId = null;
+  var n             = 0;      // naechster freier cmi.interactions-Index (F07: aus _count fortgesetzt)
+  var startedAt     = Date.now();
+  var statusWritten = null;   // zuletzt TATSAECHLICH geschriebener Status, spart redundante Commits
+  var checkpointTimer  = null;
+  var minimumTimeTimer = null;
 
   // ── API im Window-Tree suchen ────────────────────────────
+  // Cross-Origin-sicher: ein Window-Objekt aus einer anderen Origin lässt
+  // (ohne allow-same-origin, siehe editor/reader.js-Vorschau, Schritt 12)
+  // NUR eine kleine, feste Eigenschaftsliste zu (parent/top/opener/...) -
+  // der Zugriff auf ein beliebiges eigenes Feld wie ".API" wirft dort einen
+  // SecurityError. Ausserhalb eines Browsers (z.B. node:vm-Sandbox in den
+  // Tests) kann schon der Zugriff auf ".parent" selbst scheitern.
+  function safeGet(win, prop) {
+    try { return win[prop]; } catch (e) { return undefined; }
+  }
   function findAPI(win) {
     var depth = 0;
-    while ((!win.API && !win.API_1484_11) && win.parent && win.parent !== win && depth < 10) {
+    while ((!safeGet(win, "API") && !safeGet(win, "API_1484_11")) && safeGet(win, "parent") && safeGet(win, "parent") !== win && depth < 10) {
       win = win.parent;
       depth++;
     }
-    if (win.API)         return { api: win.API,         version: "1.2" };
-    if (win.API_1484_11) return { api: win.API_1484_11, version: "2004" };
-    if (win.opener)      return findAPI(win.opener);
+    var api = safeGet(win, "API");
+    if (api) return { api: api, version: "1.2" };
+    var api2004 = safeGet(win, "API_1484_11");
+    if (api2004) return { api: api2004, version: "2004" };
+    var opener = safeGet(win, "opener");
+    if (opener) return findAPI(opener);
     return null;
   }
 
+  // F08: Rueckgabewerte pruefen statt sie zu ignorieren - ein fehlgeschlagenes
+  // SetValue wird nachvollziehbar geloggt, nicht als Erfolg behandelt.
   function set(key12, key2004, value) {
+    if (browseMode) return true; // Review/Browse: absichtlich nichts schreiben
     try {
-      if (apiVersion === "1.2") api.LMSSetValue(key12, String(value));
-      else                      api.SetValue(key2004, String(value));
-    } catch (e) { /* Feld vom LMS nicht unterstützt */ }
+      var ok = apiVersion === "1.2" ? api.LMSSetValue(key12, String(value)) : api.SetValue(key2004, String(value));
+      if (ok !== "true" && ok !== true) {
+        console.warn("[SB] SetValue fehlgeschlagen fuer " + (key12 || key2004) + ": Fehler " + getLastError());
+        return false;
+      }
+      return true;
+    } catch (e) {
+      console.warn("[SB] SetValue-Ausnahme fuer " + (key12 || key2004) + ":", e);
+      return false;
+    }
   }
 
   function commit() {
     try {
-      if (apiVersion === "1.2") api.LMSCommit("");
-      else                      api.Commit("");
-    } catch (e) { /* ignore */ }
+      var ok = apiVersion === "1.2" ? api.LMSCommit("") : api.Commit("");
+      if (ok !== "true" && ok !== true) console.warn("[SB] Commit fehlgeschlagen: Fehler " + getLastError());
+      return ok === "true" || ok === true;
+    } catch (e) {
+      console.warn("[SB] Commit-Ausnahme:", e);
+      return false;
+    }
   }
 
   function get(key12, key2004) {
@@ -84,70 +145,74 @@ export function buildScormRuntime(cfg = {}) {
     } catch (e) { return ""; }
   }
 
-  // ── Punktestand ──────────────────────────────────────────
-
-  function percent() {
-    if (!results.length) return null;
-    var correct = 0;
-    for (var k = 0; k < results.length; k++) { if (results[k]) correct++; }
-    return Math.round(correct / results.length * 100);
+  function getLastError() {
+    try { return apiVersion === "1.2" ? api.LMSGetLastError() : api.GetLastError(); }
+    catch (e) { return "?"; }
   }
 
-  function submitScore() {
-    if (!api || !CFG.scoreTracking) return;
-    var raw = percent();
-    if (raw === null) return;
+  // ── Bewertung (spiegelt player/assessment.js#summarizeAssessment) ──────
+
+  function summarize() {
+    var total = CFG.totalQuestions;
+    var answeredCount = 0, correctCount = 0;
+    for (var id in answers) {
+      if (!Object.prototype.hasOwnProperty.call(answers, id) || !answers[id].submitted) continue;
+      answeredCount++;
+      if (answers[id].correct) correctCount++;
+    }
+    var rawPercent = answeredCount > 0 ? Math.round(correctCount / total * 100) : null;
+    var complete   = total > 0 && answeredCount === total;
+    var passed     = null;
+    if (CFG.passingScore !== null && complete) passed = (correctCount / total * 100) >= CFG.passingScore;
+    return { rawPercent: rawPercent, complete: complete, passed: passed };
+  }
+
+  function submitScore(summary) {
+    if (!api || !CFG.scoreTracking || summary.rawPercent === null) return;
     set("cmi.core.score.min", "cmi.score.min", 0);
     set("cmi.core.score.max", "cmi.score.max", 100);
-    set("cmi.core.score.raw", "cmi.score.raw", raw);
-    if (apiVersion !== "1.2") set(null, "cmi.score.scaled", raw / 100);
-    commit();
+    set("cmi.core.score.raw", "cmi.score.raw", summary.rawPercent);
+    if (apiVersion !== "1.2") set(null, "cmi.score.scaled", summary.rawPercent / 100);
   }
 
-  /** Bestanden/nicht bestanden – nur wenn eine Bestehensgrenze gesetzt ist. */
-  function submitSuccess() {
-    if (!api || CFG.passingScore === null) return;
-    var raw = percent();
-    if (raw === null) return;
-    var passed = raw >= CFG.passingScore;
-    if (apiVersion === "1.2") set("cmi.core.lesson_status", null, passed ? "passed" : "failed");
-    else                      set(null, "cmi.success_status", passed ? "passed" : "failed");
-    commit();
+  // ── Status (spiegelt scorm/adapter.js) ──────────────────────────────
+  // EINZIGE Stelle, die den Lesson-/Completion-/Success-Status schreibt
+  // (Bugfund F06b: zwei getrennte Funktionen ueberschrieben sich vorher).
+
+  function mapStatus(hasAssessment, complete, passed) {
+    if (!hasAssessment) return { completionStatus: complete ? "completed" : null, successStatus: null };
+    if (!complete) return { completionStatus: null, successStatus: null };
+    return { completionStatus: "completed", successStatus: passed ? "passed" : "failed" };
   }
 
-  // ── Abschluss ────────────────────────────────────────────
-
-  function elapsedSeconds() {
-    return Math.round((Date.now() - startedAt) / 1000);
-  }
-
-  function markCompleted() {
-    if (completed || !api) return;
-    completed = true;
-    if (apiVersion === "1.2") set("cmi.core.lesson_status", null, "completed");
-    else                      set(null, "cmi.completion_status", "completed");
-    commit();
-  }
-
-  /** Prüft, ob die konfigurierte Bedingung für "abgeschlossen" erfüllt ist. */
-  function checkCompletion() {
-    if (completed) return;
-    if (CFG.completionTrigger === "on_page_load") { markCompleted(); return; }
-
-    if (CFG.completionTrigger === "on_time") {
-      if (CFG.minimumTime === null || elapsedSeconds() >= CFG.minimumTime) markCompleted();
-      return;
+  function updateStatus(summary) {
+    if (!api) return;
+    var hasAssessment = CFG.passingScore !== null && CFG.totalQuestions > 0;
+    var mapped;
+    if (hasAssessment) {
+      mapped = mapStatus(true, summary.complete, summary.passed);
+    } else {
+      var done = CFG.completionTrigger === "on_page_load"
+        || (CFG.completionTrigger === "on_time" && CFG.minimumTime !== null && elapsedSeconds() >= CFG.minimumTime)
+        || (CFG.completionTrigger === "on_quiz_pass" && summary.complete);
+      mapped = mapStatus(false, done, null);
     }
 
-    if (CFG.completionTrigger === "on_quiz_pass") {
-      var raw = percent();
-      if (raw === null) return;
-      var grenze = CFG.passingScore === null ? 100 : CFG.passingScore;
-      if (raw >= grenze) markCompleted();
+    var legacy = mapped.successStatus || mapped.completionStatus;
+    if (!legacy || legacy === statusWritten) return; // null = bewusst nichts schreiben; unveraendert = kein Doppel-Commit
+
+    if (apiVersion === "1.2") {
+      set("cmi.core.lesson_status", null, legacy);
+    } else {
+      if (mapped.completionStatus) set(null, "cmi.completion_status", mapped.completionStatus);
+      if (mapped.successStatus)    set(null, "cmi.success_status", mapped.successStatus);
     }
+    statusWritten = legacy;
   }
 
   // ── Verweildauer ─────────────────────────────────────────
+
+  function elapsedSeconds() { return Math.round((Date.now() - startedAt) / 1000); }
 
   /** SCORM 1.2 will HHHH:MM:SS.SS, 2004 will ISO-8601-Dauer. */
   function sessionTime(seconds) {
@@ -166,35 +231,75 @@ export function buildScormRuntime(cfg = {}) {
     return out;
   }
 
-  // ── Lesezeichen ──────────────────────────────────────────
+  // ── Lesezeichen + Wiederaufnahme (spiegelt scorm/resume-codec.js) ───────
+  // Eine stabile Kapitel-ID statt eines Dateinamens: es gibt nur noch eine
+  // Seite, "wohin springen" ist reine Sichtbarkeits-/DOM-Sache innerhalb
+  // dieser Seite (siehe player/player-runtime.js), kein location.replace().
+  // Antworten UND letztes Kapitel liegen kompakt in cmi.suspend_data, nicht
+  // nur die Position - "Fortsetzen erhält Antworten und Position".
 
-  function currentPage() {
-    return (location.pathname.split("/").pop() || "");
+  function encodeSuspendData() {
+    var pairs = [];
+    for (var id in answers) {
+      if (Object.prototype.hasOwnProperty.call(answers, id) && answers[id].submitted) {
+        pairs.push(id + ":" + (answers[id].correct ? 1 : 0));
+      }
+    }
+    return "v1|" + (lastChapterId || "") + "|" + pairs.join(",") + "|";
   }
 
-  function saveBookmark() {
-    if (!api || !CFG.bookmarking) return;
-    set("cmi.core.lesson_location", "cmi.location", currentPage());
+  function decodeSuspendData(raw) {
+    answers = {};
+    lastChapterId = null;
+    if (!raw || raw.indexOf("v1|") !== 0) return;
+    var parts = raw.split("|");
+    lastChapterId = parts[1] || null;
+    var answersPart = parts[2] || "";
+    if (!answersPart) return;
+    var items = answersPart.split(",");
+    for (var i = 0; i < items.length; i++) {
+      var pair = items[i];
+      if (!pair) continue;
+      var sep = pair.lastIndexOf(":");
+      if (sep === -1) continue;
+      answers[pair.slice(0, sep)] = { correct: pair.slice(sep + 1) === "1", submitted: true };
+    }
   }
 
-  /**
-   * Bringt den Lerner zurück an die zuletzt besuchte Seite.
-   * Nur von der ersten Seite aus, und nur einmal pro Sitzung –
-   * sonst kämpft der Sprung gegen die Navigation des Lerners.
-   */
-  function restoreBookmark() {
-    if (!api || !CFG.bookmarking) return false;
-    var meta = document.getElementById("cf-meta");
-    if (!meta || meta.getAttribute("data-index") !== "1") return false;
-    try {
-      if (sessionStorage.getItem("sb-resumed")) return false;
-      sessionStorage.setItem("sb-resumed", "1");
-    } catch (e) { /* privater Modus – dann eben ohne Schutz */ }
+  function saveSuspendData() {
+    if (!api) return;
+    set("cmi.suspend_data", "cmi.suspend_data", encodeSuspendData());
+  }
 
-    var mark = get("cmi.core.lesson_location", "cmi.location");
-    if (!mark || mark === currentPage() || !/^[\\w.-]+\\.html$/.test(mark)) return false;
-    location.replace(mark);
-    return true;
+  function bookmarkChapter(chapterId) {
+    if (!CFG.bookmarking || !chapterId) return;
+    lastChapterId = chapterId;
+    saveSuspendData();
+  }
+
+  /** @returns {string|null} zuletzt gemerkte Kapitel-ID, oder null wenn keine/deaktiviert. */
+  function getBookmarkedChapterId() {
+    return CFG.bookmarking ? lastChapterId : null;
+  }
+
+  // ── Standalone-Fallback (kein LMS ODER fehlgeschlagene Initialisierung) ─
+  // window.SB bleibt nutzbar (Quiz-Runtime ruft es bedingungslos auf), tut
+  // aber nichts - kein Datenverlustrisiko durch verschluckte Fehler (F08).
+  function makeStandaloneSB() {
+    return {
+      getBookmarkedChapterId: function () { return null; },
+      bookmarkChapter: function () {},
+      track: function () {},
+    };
+  }
+
+  // ── Regelmaessige Zwischensicherung ──────────────────────────────────
+
+  function checkpoint() {
+    if (!api || !initialized || finished) return;
+    saveSuspendData();
+    updateStatus(summarize());
+    commit();
   }
 
   // ── Start / Ende ─────────────────────────────────────────
@@ -203,63 +308,112 @@ export function buildScormRuntime(cfg = {}) {
     var found = findAPI(window);
     if (!found) {
       console.warn("[SB] SCORM-API nicht gefunden – Standalone-Modus.");
+      window.SB = makeStandaloneSB();
       return;
     }
     api        = found.api;
     apiVersion = found.version;
 
+    var initResult;
     try {
-      if (apiVersion === "1.2") api.LMSInitialize("");
-      else                      api.Initialize("");
-    } catch (e) { /* ignore */ }
+      initResult = apiVersion === "1.2" ? api.LMSInitialize("") : api.Initialize("");
+    } catch (e) {
+      initResult = "false";
+    }
+    // F08: eine fehlgeschlagene Initialisierung wird NICHT als Erfolg
+    // behandelt - es folgen keine weiteren SetValue-/Commit-Versuche.
+    if (initResult !== "true" && initResult !== true) {
+      console.error("[SB] LMSInitialize/Initialize fehlgeschlagen (" + initResult + ") – keine Datenübertragung in dieser Sitzung.");
+      api = null;
+      window.SB = makeStandaloneSB();
+      return;
+    }
+    initialized = true;
 
-    if (restoreBookmark()) return;   // Seite wird gleich ersetzt
-    saveBookmark();
+    var mode = get("cmi.core.lesson_mode", "cmi.mode") || "normal";
+    browseMode = mode === "browse" || mode === "review";
+
+    var entry = get("cmi.core.entry", "cmi.entry");
+    if (entry === "ab-initio") {
+      // Neuer Versuch: sauberer Zustand, keine alten Antworten uebernehmen.
+      answers = {};
+      lastChapterId = null;
+    } else {
+      decodeSuspendData(get("cmi.suspend_data", "cmi.suspend_data"));
+    }
+
+    // F07: bestehenden Interaktionszaehler fortsetzen statt immer bei 0 zu beginnen.
+    var existingCount = parseInt(get("cmi.interactions._count", "cmi.interactions._count"), 10);
+    n = isNaN(existingCount) ? 0 : existingCount;
 
     if (CFG.passingScore !== null && apiVersion !== "1.2") {
       set(null, "cmi.scaled_passing_score", CFG.passingScore / 100);
     }
 
-    checkCompletion();
-    if (CFG.completionTrigger === "on_time" && CFG.minimumTime !== null && !completed) {
-      timer = setTimeout(checkCompletion, CFG.minimumTime * 1000);
-    }
+    // Nach dem Wiederherstellen aus cmi.suspend_data (oben) sofort erneut
+    // einreichen, statt auf die naechste Interaktion zu warten - sonst
+    // zeigt das LMS bis dahin einen Score, der nicht zur wiederhergestellten
+    // Antwortenzahl passt (nur relevant, falls die vorherige Sitzung vor
+    // ihrem letzten Commit unterbrochen wurde).
+    var initialSummary = summarize();
+    submitScore(initialSummary);
+    updateStatus(initialSummary);
+    commit();
 
-    // Globales SB-Objekt für das Quiz-Runtime
+    if (CFG.completionTrigger === "on_time" && CFG.minimumTime !== null) {
+      minimumTimeTimer = setTimeout(function () { updateStatus(summarize()); commit(); }, CFG.minimumTime * 1000);
+    }
+    checkpointTimer = setInterval(checkpoint, CHECKPOINT_MS);
+
+    // Globales SB-Objekt für Quiz-/Player-Runtime
     window.SB = {
+      getBookmarkedChapterId: getBookmarkedChapterId,
+      bookmarkChapter: bookmarkChapter,
+      // Fuer eine kuenftige visuelle Wiederherstellung bereits beantworteter
+      // Fragen (aktuell zeigt die Quiz-UI nach einem Reload wieder
+      // unbeantwortete Buttons, auch wenn die Bewertung intern korrekt
+      // fortgesetzt wird - siehe CONTEXT.md, Schritt 08, bekannte Einschraenkung).
+      getRestoredAnswers: function () { return answers; },
       track: function (id, type, response, correct) {
-        results.push(!!correct);
+        if (browseMode) return; // Review/Browse: nur ansehen, nichts veraendern
+        answers[id] = { correct: !!correct, submitted: true };
+
         var pre = "cmi.interactions." + n + ".";
-        try {
-          if (apiVersion === "1.2") {
-            api.LMSSetValue(pre + "id",               String(id).substring(0, 255));
-            api.LMSSetValue(pre + "type",             type);
-            api.LMSSetValue(pre + "student_response", String(response).substring(0, 255));
-            api.LMSSetValue(pre + "result",           correct ? "correct" : "wrong");
-          } else {
-            api.SetValue(pre + "id",               String(id));
-            api.SetValue(pre + "type",             type);
-            api.SetValue(pre + "learner_response", String(response));
-            api.SetValue(pre + "result",           correct ? "correct" : "incorrect");
-          }
-          commit();
-          n++;
-        } catch (e) { /* cmi.interactions nicht unterstützt */ }
-        submitScore();
-        submitSuccess();
-        checkCompletion();
+        var wrote;
+        if (apiVersion === "1.2") {
+          wrote = set(pre + "id", null, String(id).substring(0, 255))
+            && set(pre + "type", null, type)
+            && set(pre + "student_response", null, String(response).substring(0, 255))
+            && set(pre + "result", null, correct ? "correct" : "wrong");
+        } else {
+          wrote = set(null, pre + "id", String(id))
+            && set(null, pre + "type", type)
+            && set(null, pre + "learner_response", String(response))
+            && set(null, pre + "result", correct ? "correct" : "incorrect");
+        }
+        if (wrote) n++;
+
+        var summary = summarize();
+        submitScore(summary);
+        updateStatus(summary);
+        saveSuspendData();
+        commit();
       }
     };
   }
 
   function finish() {
-    if (!api) return;
-    if (timer) clearTimeout(timer);
+    // "einmaliges Beenden": mehrfach ausloesende Ereignisse (unload UND
+    // pagehide koennen beide feuern) duerfen LMSFinish nicht zweimal aufrufen.
+    if (!api || !initialized || finished) return;
+    finished = true;
+    if (checkpointTimer)  clearInterval(checkpointTimer);
+    if (minimumTimeTimer) clearTimeout(minimumTimeTimer);
     try {
-      saveBookmark();
-      submitScore();
-      submitSuccess();
-      checkCompletion();
+      var summary = summarize();
+      saveSuspendData();
+      submitScore(summary);
+      updateStatus(summary);
       set("cmi.core.session_time", "cmi.session_time", sessionTime(elapsedSeconds()));
       commit();
       if (apiVersion === "1.2") api.LMSFinish("");
@@ -267,11 +421,12 @@ export function buildScormRuntime(cfg = {}) {
     } catch (e) { /* ignore */ }
   }
 
-  window.addEventListener("load",   init);
-  window.addEventListener("unload", finish);
+  window.addEventListener("load",     init);
+  window.addEventListener("unload",   finish);
+  window.addEventListener("pagehide", finish);
 })();
 `;
 }
 
-/** Rückwärtskompatibel: Runtime mit den Werten aus config.js. */
+/** Rückwärtskompatibel: Runtime mit den Werten aus config.js, ohne Fragen (Standalone-Vorschau o.ä.). */
 export const SCORM_RUNTIME_JS = buildScormRuntime();

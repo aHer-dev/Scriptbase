@@ -158,9 +158,12 @@ export function renderProgressBar() {
 
 /**
  * Ablaufübersicht mit Sprungzielen. Häkchen setzt shared/progress.js
- * anhand der bereits besuchten Kapitel.
+ * anhand der bereits besuchten Kapitel; den Kapitelwechsel selbst übernimmt
+ * player/player-runtime.js über data-chapter-id (Schritt 07: ein
+ * permanentes index.html statt einer Datei pro Kapitel - kein href auf eine
+ * andere Seite mehr).
  *
- * @param {Array<{chapter: object, title: string, href: string}>} pages
+ * @param {Array<{chapter: object, title: string}>} pages
  * @param {string} currentId
  * @returns {string}
  */
@@ -169,8 +172,7 @@ export function renderChapterList(pages, currentId, compact = false) {
 
   const items = pages.map((p, i) => `
       <li>
-        <a class="cf-toc-item" href="${escapeHTML(basename(p.href))}"
-           data-chapter-id="${escapeHTML(p.chapter.id)}">
+        <a class="cf-toc-item" href="#" data-chapter-id="${escapeHTML(p.chapter.id)}">
           <span class="cf-toc-num">${i + 1}</span>
           <span class="cf-toc-text">${escapeHTML(p.title)}</span>
           <span class="cf-toc-check" aria-hidden="true">○</span>
@@ -209,14 +211,14 @@ export function renderScoreFloat(totalQuestions) {
 }
 
 /**
- * Unsichtbarer Datenträger für shared/progress.js.
- * Bündelt alles, was die Runtime über Kurs und Position wissen muss.
+ * Unsichtbarer Datenträger für shared/progress.js. Kursweit statt pro Seite
+ * (Schritt 07: eine permanente Seite - "welches Kapitel gerade sichtbar
+ * ist" steht stattdessen an jedem <article class="sb-chapter" data-chapter-id
+ * data-index"> selbst und wird von player/player-runtime.js gepflegt).
  */
-export function renderPageMeta(course, chapter, index, total, stats) {
+export function renderPageMeta(course, total, stats) {
   return `<div id="cf-meta" hidden
     data-course="${escapeHTML(course.id || "course")}"
-    data-chapter="${escapeHTML(chapter.id)}"
-    data-index="${index}"
     data-total="${total}"
     data-questions-total="${stats.questions}"></div>`;
 }
@@ -225,8 +227,4 @@ export function renderPageMeta(course, chapter, index, total, stats) {
 
 function chip(text) {
   return `<span class="cf-chip">${text}</span>`;
-}
-
-function basename(path) {
-  return path.split("/").pop();
 }

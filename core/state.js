@@ -5,16 +5,28 @@
  *
  * Andere Module:
  * - LESEN: getCourse() oder subscribe(fn)
- * - SCHREIBEN: update(course => course.title = 'X')
- * - NIE direkt mutieren ohne update() aufzurufen, sonst keine UI-Updates / kein Save
+ * - SCHREIBEN: update(course => course.title = 'X') für strukturelle
+ *   Änderungen (Block/Kapitel hinzufügen/entfernen/verschieben) - löst einen
+ *   vollen Editor-Rebuild aus. updateBlockQuiet(...) für laufende
+ *   Texteingabe (Schritt 06) - siehe dort für die Begründung.
+ * - NIE direkt mutieren ohne update()/updateBlockQuiet() aufzurufen, sonst
+ *   keine UI-Updates / kein Save.
  *
- * Auto-Persistenz: Bei jedem update() wird in localStorage gespeichert.
+ * Auto-Persistenz: Änderungen werden verzögert (debounced) asynchron in
+ * IndexedDB gespeichert (storage/projects.js, Schritt 05 - vorher
+ * localStorage, siehe Bugfund F02). update()/updateBlockQuiet() selbst
+ * bleiben bewusst synchron (viele Aufrufer erwarten Fire-and-Forget).
  * Schema-Versionierung: gespeicherte Daten haben eine schemaVersion.
  *
- * Abhängigkeiten: config.js
+ * Abhängigkeiten: config.js, core/schema.js, core/migrations.js,
+ *                 storage/projects.js, storage/assets.js
  */
 
 import { APP } from '../config.js';
+import { validateCourse } from './schema.js';
+import { migrate, isKnownVersion } from './migrations.js';
+import * as Projects from '../storage/projects.js';
+import { convertCourseDataUrisToAssets } from '../storage/assets.js';
 
 // ── Interner State ──────────────────────────────────────────────
 let course = null;
@@ -24,19 +36,43 @@ let activeChapterId = null;       // welches Kapitel ist gerade im Editor offen?
 let mode = localStorage.getItem('mode') || 'light';
 const modeListeners = new Set();
 
-// Ergebnis der letzten Speicherung – siehe persist() / getSaveState()
-let saveState = {
-  ok: true,
-  lastSavedAt: null,
-  error: null,
-  quotaExceeded: false,
-  bytes: 0,
-};
-
 // ── Undo / Redo ─────────────────────────────────────────────────
 const MAX_HISTORY = 50;
-const undoStack = [];  // JSON-Snapshots vor jedem update()
+const undoStack = [];  // JSON-Snapshots vor jeder Änderungsgruppe
 const redoStack = [];  // JSON-Snapshots nach undo()
+
+// Undo-Gruppen (Schritt 06, Bugfund F12-Umfeld): aufeinanderfolgende
+// Änderungen mit demselben Gruppenschlüssel (z.B. "text:<blockId>:<feld>")
+// teilen sich EINEN Undo-Schritt, solange die Gruppe nicht wechselt oder
+// GROUP_TIMEOUT_MS lang nichts mehr passiert. Ohne das würde jeder
+// Tastendruck einen eigenen Undo-Schritt erzeugen.
+const GROUP_TIMEOUT_MS = 800;
+let currentGroup = null;
+let groupTimer = null;
+
+function pushHistorySnapshot() {
+  undoStack.push(JSON.stringify({ course, activeChapterId }));
+  if (undoStack.length > MAX_HISTORY) undoStack.shift();
+  redoStack.length = 0;
+}
+
+/** Beginnt bei Bedarf eine neue Undo-Gruppe. groupKey === null → immer neuer Schritt. */
+function beginGroup(groupKey) {
+  clearTimeout(groupTimer);
+  if (groupKey === null || groupKey !== currentGroup) {
+    pushHistorySnapshot();
+  }
+  currentGroup = groupKey;
+  if (groupKey !== null) {
+    groupTimer = setTimeout(() => { currentGroup = null; }, GROUP_TIMEOUT_MS);
+  }
+}
+
+/** Schließt die aktuelle Undo-Gruppe ab (z.B. bei blur) - der nächste Patch beginnt neu. */
+export function endHistoryGroup() {
+  clearTimeout(groupTimer);
+  currentGroup = null;
+}
 
 // ── Lese-Funktionen ─────────────────────────────────────────────
 
@@ -74,59 +110,104 @@ export function getActiveChapterId() {
 export function setCourse(newCourse) {
   undoStack.length = 0;
   redoStack.length = 0;
+  currentGroup = null;
   course = newCourse;
   if (newCourse && newCourse.chapters?.length > 0) {
     activeChapterId = newCourse.chapters[0].id;
   } else {
     activeChapterId = null;
   }
-  persist();
+  markDirty();
   emit();
+  schedulePersist();
 }
 
 /**
- * Mutiert den Kurs. Die mutator-Funktion bekommt das course-Objekt
- * und darf es direkt verändern.
+ * Mutiert den Kurs strukturell (Block/Kapitel hinzufügen, entfernen,
+ * verschieben, Kurstitel, Theme, ...). Löst einen vollen Editor-Rebuild aus
+ * (emit()) - für laufende Texteingabe stattdessen updateBlockQuiet() nutzen,
+ * sonst springt der Cursor bei jedem Tastendruck (Bugfund F12).
  *
  * Beispiel:
  *   update(c => c.title = 'Neuer Titel');
  *   update(c => c.chapters.push(newChapter));
  *
  * @param {(course: object) => void} mutator
+ * @param {{historyGroup?: string|null}} [opts]
  */
-export function update(mutator) {
+export function update(mutator, { historyGroup = null } = {}) {
   if (!course) {
     console.warn('update() aufgerufen aber kein Kurs geladen');
     return;
   }
-  undoStack.push(JSON.stringify({ course, activeChapterId }));
-  if (undoStack.length > MAX_HISTORY) undoStack.shift();
-  redoStack.length = 0;
+  beginGroup(historyGroup);
   mutator(course);
   course.updatedAt = new Date().toISOString();
-  persist();
+  markDirty();
   emit();
+  schedulePersist();
+}
+
+/**
+ * Wie update(), aber OHNE die allgemeinen Content-Abonnenten zu
+ * benachrichtigen (kein emit(), also kein Editor-Rebuild) - für laufende
+ * Texteingabe, deren DOM bereits korrekt ist: das Feld, in das gerade
+ * getippt wird, zeigt den neuen Text schon (contenteditable), ein Rebuild
+ * würde nur den Cursor verlieren, ohne dass sich am Bildschirminhalt etwas
+ * ändern müsste (Bugfund F12). Trotzdem sofort im Kursmodell übernommen -
+ * State.getCourse() ist dadurch jederzeit aktuell (behebt F03: "Text kann
+ * trotz Speicheranzeige noch ungesichert sein"), inklusive verzögertem
+ * Persistieren und gruppiertem Undo.
+ *
+ * Der Aufrufer sollte beim Verlassen des Feldes (blur) endHistoryGroup()
+ * aufrufen und optional ein abschließendes update() mit gleichem
+ * historyGroup senden, damit Sidebar/Statusleiste/etc. den finalen Wert
+ * mitbekommen (siehe editor/blocks.js#onBlurSave).
+ *
+ * @param {string} chapterId
+ * @param {string} blockId
+ * @param {object} patch
+ * @param {{historyGroup?: string|null}} [opts]
+ * @returns {boolean} true wenn Kapitel/Block gefunden und gepatcht wurden
+ */
+export function updateBlockQuiet(chapterId, blockId, patch, { historyGroup = null } = {}) {
+  if (!course) return false;
+  const chapter = course.chapters.find(c => c.id === chapterId);
+  const block = chapter?.blocks.find(b => b.id === blockId);
+  if (!chapter || !block) return false;
+
+  beginGroup(historyGroup);
+  Object.assign(block, patch);
+  chapter.updatedAt = new Date().toISOString();
+  course.updatedAt = new Date().toISOString();
+  markDirty();
+  schedulePersist();
+  return true;
 }
 
 export function undo() {
   if (undoStack.length === 0) return false;
+  currentGroup = null;
   redoStack.push(JSON.stringify({ course, activeChapterId }));
   const snap = JSON.parse(undoStack.pop());
   course = snap.course;
   activeChapterId = snap.activeChapterId;
-  persist();
+  markDirty();
   emit();
+  schedulePersist();
   return true;
 }
 
 export function redo() {
   if (redoStack.length === 0) return false;
+  currentGroup = null;
   undoStack.push(JSON.stringify({ course, activeChapterId }));
   const snap = JSON.parse(redoStack.pop());
   course = snap.course;
   activeChapterId = snap.activeChapterId;
-  persist();
+  markDirty();
   emit();
+  schedulePersist();
   return true;
 }
 
@@ -139,18 +220,25 @@ export function canRedo() { return redoStack.length > 0; }
  */
 export function setActiveChapter(chapterId) {
   activeChapterId = chapterId;
-  persist();
   emit();
+  schedulePersist();
 }
 
 /**
- * Setzt den State zurück (kein Kurs geladen).
+ * Setzt den State zurück (kein Kurs geladen) und löscht das gespeicherte
+ * Dokument (IndexedDB + einen eventuell noch vorhandenen Legacy-Eintrag).
+ * Async, weil das Löschen in IndexedDB async ist - aktuell nur von Tests
+ * genutzt (kein Produktivpfad ruft reset() auf).
+ * @returns {Promise<void>}
  */
-export function reset() {
+export async function reset() {
   course = null;
   activeChapterId = null;
-  try { localStorage.removeItem(APP.storageKey); } catch (e) { /* ignore */ }
-  setSaveState(true, null, 0);
+  currentGroup = null;
+  try { await Projects.deleteDocument(); } catch (e) { /* ignore */ }
+  Projects.clearLegacyLocalStorageDocument();
+  revision = savedRevision = 0;
+  setSaveState('saved', null, 0);
   emit();
 }
 
@@ -175,7 +263,9 @@ export function subscribeMode(fn) {
 // ── Pub/Sub ─────────────────────────────────────────────────────
 
 /**
- * Abonniert State-Änderungen.
+ * Abonniert State-Änderungen (Editor-relevant: strukturelle Änderungen und
+ * das Laden/Wechseln eines Kurses). Feuert NICHT bei jedem Tastendruck
+ * während laufender Texteingabe - siehe updateBlockQuiet().
  * @param {(course: object|null) => void} fn
  * @returns {() => void} unsubscribe-Funktion
  */
@@ -193,57 +283,53 @@ function emit() {
   });
 }
 
-// ── Persistenz ──────────────────────────────────────────────────
+// ── Speicherzustand (Schritt 06) ─────────────────────────────────
+// status: 'saved' | 'dirty' | 'saving' | 'error'.
+// revision zählt jede Änderung (auch stille); savedRevision hält fest,
+// WELCHE revision zuletzt tatsächlich geschrieben wurde. "saved" gilt nur,
+// wenn beide übereinstimmen - sonst kam während eines laufenden
+// Schreibvorgangs schon die nächste Änderung, und eine simple
+// Erfolgsmeldung des alten Schreibvorgangs wäre veraltet/falsch.
+let revision = 0;
+let savedRevision = 0;
+let saveState = {
+  status: 'saved', revision: 0, savedRevision: 0,
+  lastSavedAt: null, error: null, quotaExceeded: false, bytes: 0, conflict: false,
+};
+const saveStateListeners = new Set();
 
-/**
- * Schreibt den Kurs nach localStorage und hält fest, ob das geklappt hat.
- *
- * Wichtig: Der Rückgabewert und saveState sind die EINZIGE verlässliche
- * Auskunft darüber, ob gespeichert wurde. course.updatedAt sagt nur, wann
- * zuletzt geändert wurde – wer daraus "gespeichert" ableitet, behauptet
- * bei vollem Speicher etwas Falsches.
- *
- * @returns {boolean} true wenn geschrieben wurde
- */
-function persist() {
-  if (!APP.autosave) return false;
-  if (!course) return false;
-
-  let payload;
-  try {
-    payload = JSON.stringify({
-      schemaVersion: APP.schemaVersion,
-      activeChapterId,
-      course,
-    });
-  } catch (e) {
-    setSaveState(false, e, 0);
-    console.error('Kurs konnte nicht serialisiert werden:', e);
-    return false;
-  }
-
-  try {
-    localStorage.setItem(APP.storageKey, payload);
-    setSaveState(true, null, payload.length);
-    return true;
-  } catch (e) {
-    setSaveState(false, e, payload.length);
-    console.error('Speichern fehlgeschlagen:', e);
-    return false;
-  }
+/** Abonniert NUR Änderungen des Speicherstatus (nicht des Kursinhalts). */
+export function subscribeSaveState(fn) {
+  saveStateListeners.add(fn);
+  fn(getSaveState());
+  return () => saveStateListeners.delete(fn);
 }
 
-function setSaveState(ok, error, size) {
+function emitSaveState() {
+  const snap = getSaveState();
+  saveStateListeners.forEach(fn => { try { fn(snap); } catch (e) { console.error('SaveState-Subscriber-Fehler:', e); } });
+}
+
+function markDirty() {
+  revision++;
+  if (saveState.status !== 'dirty') { saveState = { ...saveState, status: 'dirty' }; emitSaveState(); }
+}
+
+function setSaveState(status, error, size) {
   saveState = {
-    ok,
-    lastSavedAt: ok ? new Date().toISOString() : saveState.lastSavedAt,
-    error:       ok ? null : error,
-    quotaExceeded: !ok && isQuotaError(error),
+    status,
+    revision,
+    savedRevision: status === 'saved' ? savedRevision : saveState.savedRevision,
+    lastSavedAt: status === 'saved' ? new Date().toISOString() : saveState.lastSavedAt,
+    error:       status === 'error' ? error : null,
+    quotaExceeded: status === 'error' && isQuotaError(error),
     bytes:       size,
+    conflict:    saveState.conflict,
   };
+  emitSaveState();
 }
 
-/** localStorage meldet volle Quota je nach Browser unterschiedlich. */
+/** IndexedDB/localStorage melden volle Quota je nach Browser unterschiedlich. */
 function isQuotaError(e) {
   if (!e) return false;
   return e.name === 'QuotaExceededError'
@@ -254,38 +340,236 @@ function isQuotaError(e) {
 
 /**
  * Zustand der letzten Speicherung.
- * @returns {{ok: boolean, lastSavedAt: string|null, error: Error|null,
- *            quotaExceeded: boolean, bytes: number}}
+ * @returns {{status: 'saved'|'dirty'|'saving'|'error', revision: number,
+ *            savedRevision: number, lastSavedAt: string|null, error: Error|null,
+ *            quotaExceeded: boolean, bytes: number, conflict: boolean,
+ *            ok: boolean}} ok ist eine abwärtskompatible Ableitung (status !== 'error')
  */
 export function getSaveState() {
-  return { ...saveState };
+  return { ...saveState, ok: saveState.status !== 'error' };
+}
+
+// ── Persistenz ──────────────────────────────────────────────────
+
+// Debounced: mehrere Änderungen kurz hintereinander (laufende Texteingabe)
+// lösen nur EINEN Schreibvorgang aus, sobald DEBOUNCE_MS lang nichts mehr
+// passiert ist ("IndexedDB-Speicherung kurz verzögert auslösen", Schritt 06).
+// persistChain serialisiert die tatsächlichen Schreibvorgänge, damit zwei
+// (z.B. durch flushPersist() erzwungene) Writes sich nicht überholen.
+const DEBOUNCE_MS = 400;
+let debounceTimer = null;
+let persistChain = Promise.resolve();
+
+function schedulePersist() {
+  if (!APP.autosave || !course) return;
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(runPersist, DEBOUNCE_MS);
+}
+
+function runPersist() {
+  if (!course) return;
+  const snapshot = { schemaVersion: APP.schemaVersion, activeChapterId, course, atRevision: revision };
+  persistChain = persistChain.then(() => persist(snapshot));
+  return persistChain;
 }
 
 /**
- * Lädt einen gespeicherten Kurs aus localStorage.
- * @returns {boolean} true wenn erfolgreich geladen
+ * Erzwingt sofortiges Schreiben (ohne auf den Debounce zu warten) und
+ * wartet, bis alle bisher angestoßenen Speicherungen abgeschlossen sind.
+ * Für Aufrufer, die synchron mit einem gesicherten Stand weiterarbeiten
+ * müssen: vor Export, Projektwechsel und Vorschau ausstehende Eingaben
+ * ausdrücklich übernehmen (Schritt 06); auch von Tests genutzt.
+ * @returns {Promise<void>}
  */
-export function loadFromStorage() {
+export function flushPersist() {
+  if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; runPersist(); }
+  return persistChain;
+}
+
+/**
+ * Schreibt einen Dokument-Snapshot nach IndexedDB und hält fest, ob das
+ * geklappt hat.
+ *
+ * Wichtig: Der einzige verlässliche Weg, "gespeichert" festzustellen, ist
+ * getSaveState() - course.updatedAt sagt nur, wann zuletzt geändert wurde.
+ * Wer daraus "gespeichert" ableitet, behauptet bei vollem Speicher etwas
+ * Falsches.
+ */
+async function persist(snapshot) {
+  setSaveState('saving', null, saveState.bytes);
+
+  let estimatedBytes = 0;
   try {
-    const raw = localStorage.getItem(APP.storageKey);
-    if (!raw) return false;
-
-    const parsed = JSON.parse(raw);
-
-    if (parsed.schemaVersion !== APP.schemaVersion) {
-      console.warn(
-        `Schema-Version ${parsed.schemaVersion} passt nicht zur App-Version ${APP.schemaVersion}.`,
-        'Migration nötig – aktuell wird der gespeicherte Kurs ignoriert.'
-      );
-      return false;
-    }
-
-    course = parsed.course;
-    activeChapterId = parsed.activeChapterId || (course?.chapters?.[0]?.id ?? null);
-    emit();
-    return true;
+    estimatedBytes = JSON.stringify(snapshot.course).length;
   } catch (e) {
-    console.error('Laden aus localStorage fehlgeschlagen:', e);
-    return false;
+    setSaveState('error', e, 0);
+    return;
   }
+
+  try {
+    await Projects.saveDocument(snapshot);
+    savedRevision = snapshot.atRevision;
+    // Während des Schreibens kann schon die nächste Änderung passiert sein
+    // (revision > savedRevision) - dann bleibt der Status "dirty", nicht
+    // "saved": eine ältere Erfolgsmeldung darf eine neuere Änderung nicht überdecken.
+    setSaveState(revision === savedRevision ? 'saved' : 'dirty', null, estimatedBytes);
+    broadcastSaved(snapshot.atRevision);
+  } catch (e) {
+    console.error('Speichern fehlgeschlagen:', e);
+    setSaveState('error', e, estimatedBytes);
+  }
+}
+
+// ── Tab-übergreifende Konflikterkennung (Schritt 06) ─────────────────
+// Zwei offene Tabs mit demselben Projekt würden sich sonst ohne jeden
+// Hinweis gegenseitig überschreiben - der zuletzt speichernde Tab gewinnt
+// still. BroadcastChannel meldet jeden erfolgreichen Save an andere Tabs;
+// hat der eigene Tab zu diesem Zeitpunkt selbst schon Änderungen (dirty),
+// ist das ein echter Konflikt, den nur der Mensch auflösen kann - es wird
+// NICHTS automatisch zusammengeführt oder überschrieben, nur sichtbar gemacht.
+const TAB_ID = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+let syncChannel = null;
+try {
+  if ('BroadcastChannel' in globalThis) {
+    syncChannel = new BroadcastChannel('scriptbase-sync');
+    // Nur unter Node relevant (z.B. Tests via node:test): ein offener
+    // BroadcastChannel haelt den Prozess sonst dauerhaft am Leben, weil
+    // Node ihn wie einen aktiven Handle zaehlt. Echte Browser kennen dieses
+    // Konzept nicht - unref() existiert dort schlicht nicht (daher `?.`).
+    syncChannel.unref?.();
+    syncChannel.onmessage = e => {
+      if (e.data?.tabId === TAB_ID) return; // eigene Nachricht
+      if (e.data?.type === 'saved' && course) {
+        const hasLocalChanges = revision !== savedRevision;
+        if (hasLocalChanges && !saveState.conflict) {
+          saveState = { ...saveState, conflict: true };
+          emitSaveState();
+        }
+      }
+    };
+  }
+} catch (e) { /* BroadcastChannel optional - ohne bleibt nur die Einzeltab-Sicht */ }
+
+function broadcastSaved(atRevision) {
+  try { syncChannel?.postMessage({ type: 'saved', tabId: TAB_ID, revision: atRevision }); }
+  catch (e) { /* ignore */ }
+}
+
+/** Blendet den Tab-Konflikt-Hinweis aus (z.B. nach explizitem Neuladen-Hinweis des Nutzers). */
+export function dismissConflict() {
+  if (saveState.conflict) { saveState = { ...saveState, conflict: false }; emitSaveState(); }
+}
+
+/**
+ * Lädt das gespeicherte Kursdokument (IndexedDB; einmalig auch aus einem
+ * alten localStorage-Eintrag, falls IndexedDB noch leer ist - siehe
+ * storage/projects.js#readLegacyLocalStorageDocument).
+ *
+ * Gibt IMMER ein Ergebnisobjekt zurück statt eines nackten Booleans, damit
+ * "kein Projekt vorhanden" nicht mit "Projekt vorhanden, aber unbekannte
+ * Version/beschädigt" verwechselt werden kann (Bugfund F04).
+ *
+ * @returns {Promise<
+ *   {status: 'empty'} |
+ *   {status: 'ok'|'migrated', course: object, migratedFrom: number|null} |
+ *   {status: 'unknown-version', raw: string, schemaVersion: *} |
+ *   {status: 'corrupted', raw: string, reason: string, error?: string, errors?: string[]}
+ * >}
+ */
+export async function loadFromStorage() {
+  let doc;
+  try {
+    doc = await Projects.loadDocument();
+  } catch (e) {
+    console.error('Laden aus IndexedDB fehlgeschlagen:', e);
+    doc = undefined;
+  }
+
+  // Einmalige Übernahme aus dem alten localStorage-Format (vor Schritt 05).
+  // Nur wenn IndexedDB wirklich nichts hat - sonst würde ein alter,
+  // liegengebliebener localStorage-Eintrag immer wieder neu einziehen.
+  let migratingLegacy = false;
+  if (doc === undefined) {
+    const legacy = Projects.readLegacyLocalStorageDocument();
+    if (legacy) { doc = legacy; migratingLegacy = true; }
+  }
+
+  if (doc === undefined) return { status: 'empty' };
+
+  const raw = () => { try { return JSON.stringify(doc); } catch { return String(doc); } };
+
+  // Bei jedem "unknown-version"/"corrupted"-Ausgang zusätzlich einen
+  // Wiederherstellungs-Snapshot sichern (eigener IndexedDB-Store, siehe
+  // storage/database.js#STORES.RECOVERY) - die Rohdaten sollen nicht nur
+  // einmalig über app.js#showRecoveryView downloadbar sein, sondern auch
+  // dann noch abrufbar bleiben, wenn dieser eine Download-Moment verpasst
+  // wurde (Tab geschlossen, Seite neu geladen, ...). Best-effort: schlägt
+  // dieser zusätzliche Save fehl, wird trotzdem wie gewohnt geantwortet.
+  const giveUp = async (result) => {
+    try { await Projects.saveRecoverySnapshot({ savedAt: new Date().toISOString(), doc }); }
+    catch (e) { console.error('Wiederherstellungs-Snapshot konnte nicht gesichert werden:', e); }
+    return result;
+  };
+
+  const schemaVersion = doc?.schemaVersion;
+  if (!isKnownVersion(schemaVersion)) {
+    console.warn(`Schema-Version ${schemaVersion} ist unbekannt oder neuer als die App (${APP.schemaVersion}).`);
+    return giveUp({ status: 'unknown-version', raw: raw(), schemaVersion });
+  }
+
+  const preCheck = validateCourse(doc.course);
+  if (!preCheck.valid) {
+    console.error('Gespeicherter Kurs besteht die Schema-Prüfung nicht:', preCheck.errors);
+    return giveUp({ status: 'corrupted', raw: raw(), reason: 'invalid-schema', errors: preCheck.errors });
+  }
+
+  let migratedCourse, migratedFrom;
+  try {
+    ({ course: migratedCourse, migratedFrom } = migrate(doc.course, schemaVersion));
+  } catch (e) {
+    console.error('Migration fehlgeschlagen:', e);
+    return giveUp({ status: 'corrupted', raw: raw(), reason: 'migration-failed', error: String(e) });
+  }
+
+  // Legacy-Dokumente (vor Schritt 05) haben Bilder noch als eingebettete
+  // Data-URI statt asset:<id> - vor der Aktivierung in IndexedDB-Assets
+  // umwandeln (siehe storage/assets.js).
+  if (migratingLegacy) {
+    try {
+      migratedCourse = await convertCourseDataUrisToAssets(migratedCourse);
+    } catch (e) {
+      console.error('Asset-Migration fehlgeschlagen:', e);
+      return giveUp({ status: 'corrupted', raw: raw(), reason: 'asset-migration-failed', error: String(e) });
+    }
+  }
+
+  const postCheck = validateCourse(migratedCourse);
+  if (!postCheck.valid) {
+    console.error('Kurs besteht die Schema-Prüfung nach Migration nicht:', postCheck.errors);
+    return giveUp({ status: 'corrupted', raw: raw(), reason: 'invalid-after-migration', errors: postCheck.errors });
+  }
+
+  course = migratedCourse;
+  activeChapterId = doc.activeChapterId || (course?.chapters?.[0]?.id ?? null);
+  revision = savedRevision = 0;
+  saveState = { status: 'saved', revision: 0, savedRevision: 0, lastSavedAt: new Date().toISOString(), error: null, quotaExceeded: false, bytes: raw().length, conflict: false };
+  emit();
+
+  const wasMigrated = migratedFrom !== null || migratingLegacy;
+  if (wasMigrated) {
+    // Migrierten Stand jetzt in IndexedDB sichern - vor allem für die
+    // Legacy-Übernahme wichtig, sonst würde bei jedem Start erneut aus
+    // localStorage migriert. Alten localStorage-Eintrag erst NACH
+    // erfolgreichem Schreiben entfernen ("vor Aktivierung prüfen").
+    try {
+      await Projects.saveDocument({ schemaVersion: APP.schemaVersion, activeChapterId, course, atRevision: 0 });
+      if (migratingLegacy) Projects.clearLegacyLocalStorageDocument();
+    } catch (e) {
+      console.error('Konnte migrierten Kurs nicht in IndexedDB sichern:', e);
+      // Kurs bleibt trotzdem im Speicher geladen; der alte localStorage-
+      // Eintrag bleibt als Fallback für den nächsten Start erhalten.
+    }
+  }
+
+  return { status: wasMigrated ? 'migrated' : 'ok', course, migratedFrom };
 }
