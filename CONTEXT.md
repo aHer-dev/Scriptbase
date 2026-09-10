@@ -1400,6 +1400,94 @@ Kein echter Moodle-Test der neuen Vorschau/Validierung (weiterhin keine
 Instanz in dieser Umgebung verfügbar, siehe Zwischenabnahme 1/R3-Abnahme
 in ARBEITSPLAN.md).
 
+### Review-Befunde nach Schritt 12 behoben (2026-09-10, Branch `fix/review-findings`)
+
+Kein eigener Arbeitsplan-Schritt, sondern eine gesonderte Review-Runde über
+den bis Schritt 12 erreichten Stand, auf explizite Anfrage durchgeführt.
+Ergebnis in zwei Commits: zuerst die als kritisch/hoch eingestuften Befunde,
+danach drei beim Nachkontrollieren zusätzlich gefundene Lücken.
+
+**Dateien:** `exporter/scorm-runtime.js` (`findAPI()`, `cmi.suspend_data`-
+Überlaufschutz), `editor/editor.js` (Fokus-Erhalt bei `render()`),
+`editor/reader.js` + `player/player-runtime.js` (Escape-Weiterleitung aus
+dem Iframe), `exporter/quiz-runtime.js` + `core/validation.js`
+(`quiz_multi`/`hotspot` ohne gültige Lösung), `exporter/exporter.js` +
+`exporter/manifest.js` (doppelter `index.html`-Manifesteintrag), i18n-Dateien
+(Reader-Bedienleiste), `core/state.js` (Tab-Konflikt blockiert jetzt
+tatsächlich, `setCourse()`-Validierung), `content/sanitize.js`
+(`sanitizeUrl()` gegen schema-relative URLs).
+
+**Kritisch:**
+- SCORM-Bewertung zählte verwaiste Antworten eines früheren Exports mit
+  (`score.raw` konnte über 100 % oder `Infinity` werden, fälschlich
+  `completed`). `buildScormRuntime()` filtert Antworten jetzt gegen die
+  aktuellen `questionIds`; ohne Übergabe weiterhin ungefiltert
+  (rückwärtskompatibel).
+- Jeder "laute" `State.update()` (z. B. Feldwechsel per Klick) baute den
+  Canvas synchron neu auf, WÄHREND der Browser noch den Fokus auf das
+  angeklickte Feld legen wollte - dessen Knoten existierte danach bereits
+  nicht mehr, Tastatureingaben gingen spurlos verloren. `render()` merkt
+  sich jetzt das per `event.relatedTarget` anvisierte Feld/Button vor dem
+  Abriss und stellt Fokus (Cursor ans Feldende) gezielt wieder her.
+
+**Hoch:**
+- Reader: Escape schloss nicht mehr, wenn der Fokus im Iframe lag
+  (Regression aus Schritt 12s Umbau auf den gemeinsamen Player) -
+  `player-runtime.js` meldet Escape jetzt per `postMessage` ans
+  Elternfenster zurück.
+- `quiz_multi` ohne markierte richtige Antwort (`block.correct = []`) wurde
+  von der Runtime als "Option 0 ist richtig" fehlinterpretiert
+  (`Number("") === 0`). Export-Validierung blockiert das jetzt; die Laufzeit
+  härtet zusätzlich ab. Gleiche Härtung für `hotspot` mit `correct` ohne
+  passenden Hotspot.
+- Reader-Bedienleiste war komplett unübersetzt (hartcodiertes Deutsch auch
+  bei englischer/estnischer UI) - jetzt über `i18n/*.js` (`reader.*`-
+  Schlüssel).
+- `imsmanifest.xml` listete `index.html` doppelt als `<file>`
+  (`exporter.js` setzt `files["index.html"]` bereits vor dem
+  `buildManifest()`-Aufruf) - dedupliziert.
+
+**Härtung im Zuge der obigen Fixes:**
+- `findAPI()`: Gesamt-Hop-Zähler über parent-Walk UND opener-Fallback
+  verhindert einen Stack-Overflow bei zirkulären `opener`-Referenzen.
+- `cmi.suspend_data`: Überlaufschutz gegen das SCORM-1.2-Limit von 4096
+  Zeichen (verwirft älteste Antworten zuerst statt stillen Datenverlusts).
+
+**Beim Nachkontrollieren zusätzlich gefunden (zweiter Commit):**
+- Tab-Konflikt (`BroadcastChannel`, Schritt 06) löste bisher nur eine
+  dismissable Warnung aus - kein Code verhinderte, dass der Autosave dieses
+  Tabs den frischeren Stand des anderen Tabs beim nächsten Debounce-Zyklus
+  trotzdem überschrieb. `runPersist()` blockiert Schreibvorgänge jetzt
+  während `saveState.conflict`; `dismissConflict()` (bewusste Entscheidung,
+  in diesem Tab weiterzuarbeiten) hebt die Blockade auf und sichert
+  zurückgehaltene Änderungen sofort nach. Dabei einen zweiten,
+  vorbestehenden Bug gefunden: `reset()` setzte `conflict` nie zurück
+  (`setSaveState()` behält es über normale Statuswechsel bewusst bei) -
+  bisher folgenlos, da nichts darauf gate-te.
+- `State.setCourse()` nahm jedes Objekt ungeprüft an - einziger Schreibpfad
+  ohne Schema-Prüfung. Validiert jetzt vor der Übernahme; ungültige Objekte
+  werden abgelehnt, der bestehende Kurs bleibt erhalten. Alle aktuellen
+  Aufrufer übergeben bereits valide Kurse, keine Verhaltensänderung für sie
+  - reiner Schutzwall gegen künftige Bugs.
+- `sanitizeUrl()`: eine mit `//` beginnende URL wurde bisher wie ein
+  absoluter Pfad behandelt, obwohl ein Browser sie als schema-relativ
+  interpretiert (faktisch `https://...`). Erlaubte so externe Bilder/Tracker
+  in einem SCORM-Export einzuschleusen, obwohl die Policy nur relative
+  Pfade/Anker zulassen soll. Ein einzelner führender Slash bleibt erlaubt.
+
+**Prüfung:** `npm test` stieg über die beiden Commits von 146/146 auf
+164/164 auf 172/172 (neue/erweiterte Tests: `assessment-scoring`,
+`exporter-manifest`, `core-validation`, `reader-navigation`,
+`quiz-runtime` neu, `state-tab-conflict` neu mit echten
+`BroadcastChannel`-Instanzen, `content-sanitize`). Reader-/Fokus-/
+Escape-Fixes zusätzlich mit Playwright in echtem Chromium nachgestellt.
+
+**Verbleibende Einschränkung:** Kein separates Review-Befundedokument
+angelegt - Befunde nur in den beiden Commit-Messages und hier festgehalten.
+Ob über "kritisch"/"hoch" hinaus noch mittlere/niedrige Befunde aus der
+ursprünglichen Review-Runde offen sind, ist damit nicht abschließend
+dokumentiert.
+
 ### Testgrundlage / spätere Moodle-Abnahme
 
 - **Verbindliches Testziel:** jeweils aktuellste stabile Moodle-Version;
