@@ -2074,15 +2074,83 @@ function severityIcon(sev) {
   return sev === "error" ? "⛔" : sev === "warn" ? "⚠" : "ℹ";
 }
 
+/**
+ * Fasst gleichlautende Befunde zu einer Zeile zusammen. Jede Kursseite bringt
+ * dieselbe Navigation, dieselbe Kapitel-Wegmarke und oft denselben leeren
+ * Platzhalter mit - ungebuendelt ergab das bei 11 Kapiteln ueber 40
+ * praktisch identische Zeilen, in denen die wenigen echten Probleme untergingen.
+ * @param {Array<{severity: string, chapter: ?string, message: string}>} findings
+ * @returns {Array<{severity: string, message: string, count: number, chapters: string[]}>}
+ */
+export function groupFindings(findings) {
+  const groups = new Map();
+  for (const f of findings) {
+    const key = `${f.severity} ${f.message}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { severity: f.severity, message: f.message, count: 0, chapters: [] };
+      groups.set(key, group);
+    }
+    group.count++;
+    if (f.chapter && !group.chapters.includes(f.chapter)) group.chapters.push(f.chapter);
+  }
+  return Array.from(groups.values());
+}
+
+/** Woher der Befund stammt - nur wenn es mehr als ein Vorkommen gibt. */
+function findingScopeText(group) {
+  if (group.count === 1) return "";
+  if (group.chapters.length > 1) {
+    return t('importer.finding_scope_multi', { count: group.count, chapters: group.chapters.length });
+  }
+  return t('importer.finding_scope_repeat', { count: group.count });
+}
+
+function renderFindingGroup(group) {
+  // Ein einzelnes Vorkommen nennt sein Kapitel wie bisher im Fliesstext;
+  // mehrere Vorkommen wuerden die Zeile sonst mit Titeln ueberladen.
+  const prefix = group.count === 1 && group.chapters.length === 1
+    ? `<strong>${escapeHtml(group.chapters[0])}:</strong> `
+    : "";
+  const scope = findingScopeText(group);
+  // Die vollstaendige Kapitelliste bleibt als Tooltip erhalten - die
+  // Zusammenfassung verkuerzt die Anzeige, nicht den Informationsgehalt.
+  const titleAttr = group.chapters.length > 1
+    ? ` title="${escapeHtml(group.chapters.join(", "))}"`
+    : "";
+  return `
+    <li class="import-finding import-finding--${group.severity}"${titleAttr}>
+      <span class="import-finding-icon">${severityIcon(group.severity)}</span>
+      <span class="import-finding-text">${prefix}${escapeHtml(group.message)}${
+        scope ? `<span class="import-finding-scope">${escapeHtml(scope)}</span>` : ""
+      }</span>
+    </li>`;
+}
+
 function renderFindingsList(findings) {
-  if (findings.length === 0) {
+  const groups = groupFindings(findings);
+  if (groups.length === 0) {
     return `<p class="import-findings-empty">${escapeHtml(t('importer.preview_no_findings'))}</p>`;
   }
-  return `<ul class="import-findings-list">${findings.map(f => `
-    <li class="import-finding import-finding--${f.severity}">
-      <span class="import-finding-icon">${severityIcon(f.severity)}</span>
-      <span class="import-finding-text">${f.chapter ? `<strong>${escapeHtml(f.chapter)}:</strong> ` : ""}${escapeHtml(f.message)}</span>
-    </li>`).join("")}</ul>`;
+  // "info" heisst: der Importer hat bewusst und richtig etwas weggelassen.
+  // Das ist kein Problem und wird erst auf Nachfrage aufgeklappt, damit
+  // Warnungen und Fehler nicht darin untergehen.
+  const notable = groups.filter(g => g.severity !== "info");
+  const infos   = groups.filter(g => g.severity === "info");
+
+  const notableHtml = notable.length
+    ? `<ul class="import-findings-list">${notable.map(renderFindingGroup).join("")}</ul>`
+    : `<p class="import-findings-empty">${escapeHtml(t('importer.preview_no_problems'))}</p>`;
+
+  const infoCount = infos.reduce((sum, g) => sum + g.count, 0);
+  const infoHtml = infos.length
+    ? `<details class="import-findings-info">
+         <summary>${escapeHtml(t('importer.findings_info_toggle', { count: infoCount }))}</summary>
+         <ul class="import-findings-list">${infos.map(renderFindingGroup).join("")}</ul>
+       </details>`
+    : "";
+
+  return notableHtml + infoHtml;
 }
 
 /**
@@ -2109,7 +2177,7 @@ function showImportPreview(course, report) {
             ${course.chapters.map(c => `<li><span>${escapeHtml(c.title)}</span><span class="import-preview-count">${escapeHtml(t('importer.preview_block_count', { count: c.blocks.length }))}</span></li>`).join("")}
           </ol>
         </div>
-        <div class="import-preview-findings-header">${escapeHtml(t('importer.preview_findings_label', { count: report.findings.length }))}</div>
+        <div class="import-preview-findings-header">${escapeHtml(t('importer.preview_findings_label', { count: groupFindings(report.findings).length }))}</div>
         <div class="import-preview-findings">${renderFindingsList(report.findings)}</div>
         <div class="confirm-dialog-actions">
           <button class="btn confirm-cancel">${escapeHtml(t('importer.preview_cancel'))}</button>
@@ -2153,7 +2221,7 @@ function updateReportIndicator() {
     btn.addEventListener("click", () => showImportReportDialog(lastImportReport.report, lastImportReport.courseTitle));
     statusbar?.appendChild(btn);
   }
-  btn.textContent = t('importer.report_reopen_button', { count: lastImportReport.report.findings.length });
+  btn.textContent = t('importer.report_reopen_button', { count: groupFindings(lastImportReport.report.findings).length });
   btn.title = t('importer.report_reopen_title');
 }
 

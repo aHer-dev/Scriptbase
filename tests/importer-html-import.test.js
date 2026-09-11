@@ -287,3 +287,35 @@ test("Gegenprobe: eine echte inhaltliche <strong>Merke</strong>-Passage (kein Ex
   const merke = course.chapters[0].blocks.find(b => b.type === "merke");
   assert.ok(merke.content.includes("Merke"), "ein Doppelpunkt-Satzanfang ist kein Export-Label und darf nicht verschwinden");
 });
+
+test("Gleichlautende Befunde werden zu einer Zeile gebuendelt", () => {
+  // Bugfund an beugesehnen_SCORM.zip: jede der 11 Seiten meldet dieselbe
+  // Navigation und dieselbe Kapitel-Wegmarke, die Vorschau zeigte daraufhin
+  // ueber 40 fast identische Zeilen - die wenigen echten Warnungen gingen
+  // darin unter.
+  const groups = Importer.groupFindings([
+    { severity: "info", chapter: "Start",     message: "Navigation" },
+    { severity: "info", chapter: "Start",     message: "Navigation" },
+    { severity: "info", chapter: "Heilung",   message: "Navigation" },
+    { severity: "warn", chapter: "Heilung",   message: "Leerer Platzhalter" },
+    { severity: "warn", chapter: null,        message: "Seite fehlt" },
+  ]);
+
+  assert.equal(groups.length, 3, "drei verschiedene Meldungen, nicht fuenf Zeilen");
+
+  const nav = groups.find(g => g.message === "Navigation");
+  assert.equal(nav.count, 3, "alle Vorkommen werden gezaehlt");
+  assert.deepEqual(nav.chapters, ["Start", "Heilung"],
+    "jedes Kapitel nur einmal - zwei Treffer in 'Start' bleiben ein Kapitel");
+
+  const ohneKapitel = groups.find(g => g.message === "Seite fehlt");
+  assert.deepEqual(ohneKapitel.chapters, [], "ein Befund ohne Kapitelbezug darf keinen leeren Titel einschleusen");
+});
+
+test("Gegenprobe: gleicher Text mit anderem Schweregrad bleibt getrennt", () => {
+  const groups = Importer.groupFindings([
+    { severity: "warn",  chapter: "A", message: "Bild fehlt" },
+    { severity: "error", chapter: "A", message: "Bild fehlt" },
+  ]);
+  assert.equal(groups.length, 2, "eine Warnung darf nicht mit einem Fehler verschmelzen");
+});
