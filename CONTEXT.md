@@ -1646,25 +1646,50 @@ Testinfrastruktur vor, nicht nur als Wegwerfskript.
 Abschlusstest-Formats wird verworfen, nicht als Text angehängt - ScriptBase
 hat noch kein Feld für erklärendes Feedback nach der Antwort (Arbeitsplan
 Schritt 14, weiterhin offen); sie roh anzuhängen würde die Antwort direkt
-unter der Frage verraten. Mehrere neue, im Nutzer-Feedback nicht erwähnte
-Layout-Muster der Testdatei (`atm-zeit` Zeitverlauf/Heilungsphasen,
-`atm-karte`/`atm-karten` Kartenraster, `atm-praxis`, `atm-akte`,
-`atm-karteikarte`, `atm-auftrag`, `atm-ergebnis`) haben keine eigene
-Erkennung - sie fallen auf den bestehenden generischen Fallback zurück (Text
-bleibt vollständig erhalten, aber ohne die visuelle Struktur/Hervorhebung des
-Originals). Keine Bugs, aber "nicht optimal dargestellt" - passende
-Erweiterung wäre Schritt 13 (Layout-Vorlagen ausbauen).
+unter der Frage verraten.
 
-**Prüfung:** Neue Testdatei `tests/importer-html-import.test.js` (8 Tests,
-inklusive Gegenproben für "Überschrift mit anderem Wortlaut bleibt" und
-"echter Satzanfang mit fett gedrucktem Wort bleibt"), neue
-Testinfrastruktur `tests/helpers/importer-env.js`. `npm test`: 190 → **198**.
-Zusätzlich end-to-end gegen die reale `beugesehnen_SCORM.zip` verifiziert
-(11 Kapitel, 411 Blöcke): 0 verbliebene Duplikate-Befunde einer eigens
-gebauten automatischen Prüfung, 0 Exportfehler über alle 411 Blöcke einzeln
-durch `blockToHTML()` gejagt, alle 12 Abschlusstest-Fragen mit vier echten
-Optionen und stichprobenartig gegen die Quelldatei verifizierter richtiger
-Antwort. **Keine Browserprüfung** (Playwright hier nicht installiert) - die
+**Nachtrag auf ausdrücklichen Wunsch ("bitte lösen und anpassen"):** Von den
+oben als "nicht optimal dargestellt" notierten neuen Layout-Mustern zwei
+weitere mit echtem Fidelity-Gewinn nachgezogen (die übrigen - `atm-karte`
+Kartenraster, `atm-praxis`, `atm-akte`, `atm-auftrag` - degradieren bereits
+über den bestehenden Container-Walk zu brauchbarem Heading+Text, kein
+zusätzlicher Handlungsbedarf):
+- **`atm-zeit-schritt`** (Heilungsphasen-Zeitverlauf: Tag-/Wochenangabe +
+  Phasentitel + Erklärung): Zeitangabe (`.atm-zeit-zeit`) und Phasentitel
+  (`.atm-zeit-titel`) wurden bisher zu ZWEI eigenständigen, gleichrangigen
+  Textblöcken VOR den Erklärungsabsätzen - kein Inhaltsverlust, aber die
+  Gliederung ging verloren. Werden jetzt zu einer Kapitelunterüberschrift
+  ("Tag 0 bis 7 – Entzündungsphase") zusammengefasst, der Rest folgt normal.
+- **`<details class="atm-karteikarte">`** (Frage/Antwort-Karteikarte,
+  Auffrischungskapitel): dasselbe Frage+aufklappbare-Antwort-Muster wie die
+  bereits behobene "Mitdenkfrage", nur mit anderem Klassennamen direkt auf
+  `<details>` statt auf einem umschließenden `atm-frage`-Container - wurde
+  von der bestehenden Erkennung nicht erfasst. `<summary>` und Antwort wären
+  als zwei-drei gleichrangige, SOFORT SICHTBARE Textblöcke erschienen und
+  hätten die Karteikarte damit spoilern verraten. Jetzt wie die Mitdenkfrage
+  als AUFGABE-Block mit `content` (Frage) und `solution` (Antwort).
+
+Eigener Flüchtigkeitsfehler beim ersten Entwurf des Karteikarte-Fixes: Zugriff
+auf ein nicht existierendes `tag`-Parameter in `collectAtmBlocks(el, ctx)`
+(`ReferenceError`, brach den gesamten Import ab) - keiner der 198 zu dem
+Zeitpunkt bestehenden Tests deckte den Pfad ab, da noch kein Test dafür
+existierte. Nur durch den erneuten End-to-End-Lauf gegen die reale Testdatei
+gefunden, VOR dem Commit; `el.tagName.toLowerCase() === "details"` behoben
+und zwei neue Tests dafür ergänzt (siehe unten) - Lehre: ein neuer
+Codepfad ohne Test bleibt auch bei sonst hoher Testabdeckung unentdeckt,
+solange kein Test ihn tatsächlich durchläuft.
+
+**Prüfung:** `tests/importer-html-import.test.js` von 8 auf **10 Tests**
+erweitert (neu: Zeitverlauf-Zusammenfassung, Karteikarte-als-Aufgabe inkl.
+Prüfung, dass Frage+Antwort in GENAU einem Block bleiben). `npm test`:
+190 → 198 → **200**. Zusätzlich beide Male end-to-end gegen die reale
+`beugesehnen_SCORM.zip` verifiziert (zuletzt 391 Blöcke nach dem
+Zusammenfassen, vorher 411): 0 verbliebene Duplikate-Befunde einer eigens
+gebauten automatischen Prüfung, 0 Exportfehler über alle Blöcke einzeln durch
+`blockToHTML()` gejagt, alle 12 Abschlusstest-Fragen mit vier echten Optionen
+und stichprobenartig gegen die Quelldatei verifizierter richtiger Antwort,
+alle drei Karteikarten und alle drei Zeitverlauf-Phasen inhaltlich geprüft.
+**Keine Browserprüfung** (Playwright hier nicht installiert) - die
 Vorschau-Bestätigung läuft über einen echten Klick auf `.confirm-ok` im
 jsdom-DOM, nicht über eine sichtbare gerenderte Seite.
 

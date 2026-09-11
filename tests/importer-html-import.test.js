@@ -157,6 +157,53 @@ test("Bugfund: ein re-importiertes Merke-Label (<strong>Merke</strong>) wird nic
   assert.ok(merke.content.includes("Wichtiger Hinweis"));
 });
 
+test("Bugfund: atm-zeit-schritt (Zeitverlauf) buendelt Zeit+Titel zu einer Ueberschrift statt sie zu zerstueckeln", async () => {
+  const schritt = `<div class="atm-zeit">
+    <div class="atm-zeit-schritt warn">
+      <span class="atm-zeit-zeit">Tag 0 bis 7</span>
+      <div class="atm-zeit-titel">Entzuendungsphase</div>
+      <p>Erklaerender Text zur ersten Phase.</p>
+    </div>
+    <div class="atm-zeit-schritt">
+      <span class="atm-zeit-zeit">Woche 2 bis 3</span>
+      <div class="atm-zeit-titel">Proliferationsphase</div>
+      <p>Erklaerender Text zur zweiten Phase.</p>
+    </div>
+  </div>`;
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: schritt },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const headings = course.chapters[0].blocks.filter(b => b.type === "heading");
+  assert.strictEqual(headings.length, 2, "jeder Zeitschritt sollte GENAU eine zusammengefasste Ueberschrift ergeben");
+  assert.strictEqual(headings[0].content, "Tag 0 bis 7 – Entzuendungsphase");
+  assert.strictEqual(headings[1].content, "Woche 2 bis 3 – Proliferationsphase");
+  const flat = JSON.stringify(course.chapters[0].blocks);
+  assert.ok(flat.includes("Erklaerender Text zur ersten Phase"));
+  assert.ok(flat.includes("Erklaerender Text zur zweiten Phase"));
+});
+
+test("Bugfund: <details class=\"atm-karteikarte\"> (Frage/Antwort-Karte) wird zu Aufgabe statt die Antwort sofort zu zeigen", async () => {
+  const karte = `<details class="atm-karteikarte">
+    <summary>Wie heisst der Knochen?</summary>
+    <p>Os naviculare.</p>
+  </details>`;
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: karte },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const aufgabe = course.chapters[0].blocks.find(b => b.type === "aufgabe");
+  assert.ok(aufgabe, "die Karteikarte haette als Aufgabe-Block ankommen muessen");
+  assert.ok(aufgabe.content.includes("Wie heisst der Knochen?"));
+  assert.ok(aufgabe.solution.includes("Os naviculare"));
+  // Kein anderer Block darf die Antwort zusaetzlich unabhaengig sichtbar machen
+  assert.strictEqual(course.chapters[0].blocks.length, 1, "Frage und Antwort muessen in EINEM Block zusammenbleiben");
+});
+
 test("Gegenprobe: eine echte inhaltliche <strong>Merke</strong>-Passage (kein Export-Label) bleibt erhalten", async () => {
   // Nur ein Label ALS EINZIGES ERSTES ELEMENT wird entfernt - Fliesstext,
   // der zufaellig mit einem fett gedruckten "Merke" beginnt, aber danach im

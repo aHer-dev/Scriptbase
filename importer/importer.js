@@ -971,6 +971,57 @@ function collectAtmBlocks(el, ctx) {
     return [block];
   }
 
+  // Zeitverlauf-Schritt — atm-zeit-schritt (z.B. Heilungsphasen mit Tages-/
+  // Wochenangabe: <span class="atm-zeit-zeit">Tag 0 bis 7</span> +
+  // <div class="atm-zeit-titel">Phasenname</div> + <p>-Erklaerung).
+  // Bugfund: ohne eigene Erkennung faellt der Schritt auf den generischen
+  // Container-Walk zurueck - Zeitangabe UND Phasenname werden dabei zu ZWEI
+  // eigenstaendigen, gleichrangigen Textbloecken VOR den Erklaerungsabsaetzen,
+  // statt wie im Original als EINE zusammengehoerige Kopfzeile ueber dem Text
+  // zu erscheinen. Kein Inhaltsverlust, aber die Gliederung des Zeitverlaufs
+  // ging verloren. Zeit+Titel werden jetzt zu einer Kapitelunterueberschrift
+  // zusammengefasst, der restliche Inhalt (i.d.R. <p>-Absaetze) folgt normal.
+  if (atm("zeit-schritt")) {
+    const clone = el.cloneNode(true);
+    const zeit  = clone.querySelector(".atm-zeit-zeit")?.textContent.trim() || "";
+    const titel = clone.querySelector(".atm-zeit-titel")?.textContent.trim() || "";
+    clone.querySelector(".atm-zeit-zeit")?.remove();
+    clone.querySelector(".atm-zeit-titel")?.remove();
+    const headingText = [zeit, titel].filter(Boolean).join(" – ");
+    const blocks = [];
+    if (headingText) {
+      const heading = createBlock(BLOCK_TYPES.HEADING);
+      heading.level   = 3;
+      heading.content = escapeHtml(headingText);
+      blocks.push(heading);
+    }
+    blocks.push(...collectChildBlocks(clone, ctx));
+    return blocks;
+  }
+
+  // Karteikarte — <details class="atm-karteikarte"><summary>Frage</summary>Antwort</details>
+  // Bugfund: dasselbe Frage/aufklappbare-Antwort-Muster wie die "Mitdenkfrage"
+  // (atm-frage + <details class="atm-loesung">) weiter unten, nur mit anderem
+  // Klassennamen UND direkt auf dem <details> selbst statt auf einem
+  // umschliessenden Container. Ohne eigene Erkennung faellt <details> auf
+  // CONTAINER_TAGS zurueck: <summary> UND Antwort erscheinen dann als
+  // gleichrangige, IMMER SICHTBARE Textbloecke hintereinander - die Karteikarte
+  // verraet ihre Antwort damit sofort, statt sie wie im Original erst nach
+  // einem Klick zu zeigen.
+  if (atm("karteikarte") && el.tagName.toLowerCase() === "details") {
+    const clone   = el.cloneNode(true);
+    const summary = clone.querySelector(":scope > summary");
+    const question = summary?.innerHTML.trim() || "";
+    summary?.remove();
+    const solution = clone.innerHTML.trim();
+    if (question || stripTags(solution)) {
+      const block = createBlock(BLOCK_TYPES.AUFGABE);
+      block.content  = question;
+      block.solution = solution;
+      return [block];
+    }
+  }
+
   // Muskeldatenblatt — atm-muskel
   if (atm("muskel")) {
     const block = createBlock(BLOCK_TYPES.MUSKEL);
