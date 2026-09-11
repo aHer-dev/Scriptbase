@@ -60,6 +60,27 @@ test("sanitizeUrl(): erlaubt http(s), data:image, relative Pfade, Anker", () => 
   assert.strictEqual(sanitizeUrl("#anker"), "#anker");
 });
 
+test("Bugfund: sanitizeUrl() erlaubt einen relativen Pfad ohne './'-Vorsatz", () => {
+  // extractCourseAssetsForExport() schreibt Bildquellen als "assets/<id>.jpg"
+  // um. Kein Zweig von SAFE_URL passte darauf, weshalb renderImage() jedes
+  // Bild still verwarf: die Dateien lagen im ZIP, das index.html enthielt
+  // kein einziges <img>. Aufgefallen erst beim Vergleich eines fertigen
+  // ScriptBase-Exports mit seiner Quelldatei.
+  assert.strictEqual(sanitizeUrl("assets/asset_123_abc.jpg"), "assets/asset_123_abc.jpg");
+  assert.strictEqual(sanitizeUrl("bilder/x.png"), "bilder/x.png");
+  assert.strictEqual(sanitizeUrl("x.jpg"), "x.jpg");
+});
+
+test("Gegenprobe: der relative Pfad oeffnet keine schemabehaftete URL", () => {
+  // Die neue Freigabe darf nur greifen, solange gar kein Schema im Spiel ist -
+  // sonst waere "javascript:..." ueber denselben Zweig wieder erlaubt.
+  assert.strictEqual(sanitizeUrl("JaVaScRiPt:alert(1)"), "");
+  assert.strictEqual(sanitizeUrl("assets/x.jpg:javascript:alert(1)"), "",
+    "ein Doppelpunkt an beliebiger Stelle schliesst den relativen Pfad aus");
+  assert.strictEqual(sanitizeUrl("\\\\evil.example/x.png"), "",
+    "Backslash-Variante der schema-relativen URL bleibt gesperrt");
+});
+
 test("sanitizeUrl(): verwirft gefaehrliche Schemata", () => {
   assert.strictEqual(sanitizeUrl("javascript:alert(1)"), "");
   assert.strictEqual(sanitizeUrl("data:text/html,<script>alert(1)</script>"), "");

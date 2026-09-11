@@ -114,6 +114,20 @@ export function sanitizePlainText(raw) {
 // und muss ebenso abgelehnt werden.
 const SAFE_URL = /^(?:https?:\/\/|data:image\/|blob:|asset:|\.{1,2}\/|\/(?![/\\])|#)/i;
 
+// Relativer Pfad ohne "./"-Vorsatz - "assets/bild.jpg". Genau so schreibt
+// storage/assets.js#extractCourseAssetsForExport() die Bildquellen um, seit
+// das Paket flach neben index.html liegt (Schritt 07) statt unter pages/ mit
+// "../"-Praefix. Keiner der Zweige oben passt darauf, weshalb sanitizeUrl()
+// jedes exportierte Bild verworfen hat: die Dateien lagen im ZIP, im HTML
+// stand kein einziges <img> (Fund beim Vergleich von beugesehnen_SCORM.zip
+// mit dem ScriptBase-Export desselben Kurses).
+//
+// Die Sperre bleibt streng: der Pfad muss mit einem Buchstaben/Ziffer
+// beginnen (schliesst "//evil.com" und "\\evil.com" aus) und darf keinen
+// Doppelpunkt enthalten - damit faellt jedes Schema heraus, das ohne "//"
+// auskommt ("javascript:", "data:text/html", "vbscript:").
+const RELATIVE_PATH = /^[a-z0-9_][^:]*$/i;
+
 /**
  * Prüft/bereinigt eine URL, die direkt als Attribut verwendet wird.
  * @param {*} raw
@@ -126,7 +140,7 @@ export function sanitizeUrl(raw) {
   // zurueckgegeben, damit geprueft und gespeichert dasselbe ist.
   const url = String(raw ?? "").replace(/[\t\n\r]/g, "").trim();
   if (!url) return "";
-  return SAFE_URL.test(url) ? url : "";
+  return (SAFE_URL.test(url) || RELATIVE_PATH.test(url)) ? url : "";
 }
 
 // ── Kursweite Bereinigung ────────────────────────────────────────────────
