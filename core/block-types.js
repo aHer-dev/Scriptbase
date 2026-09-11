@@ -61,12 +61,16 @@ const DEFAULTS = {
   [BLOCK_TYPES.AUFGABE]:      { content: "", solution: "" },
   [BLOCK_TYPES.MUSKEL]:       { name: "", ursprung: "", ansatz: "", funktion: "", innervation: "" },
   [BLOCK_TYPES.REFLEXION]:    { content: "" },
-  [BLOCK_TYPES.QUIZ]:         { question: "", options: ["", "", "", ""], correct: 0 },
-  [BLOCK_TYPES.QUIZ_MULTI]:   { question: "", options: ["", "", "", ""], correct: [0] },
-  [BLOCK_TYPES.TRUE_FALSE]:   { statement: "", correct: true },
-  [BLOCK_TYPES.LUECKE]:       { text: "___", blanks: [""] },
-  [BLOCK_TYPES.ZUORDNUNG]:    { pairs: [{ left: "", right: "" }, { left: "", right: "" }] },
-  [BLOCK_TYPES.HOTSPOT]:      { question: "", src: "", hotspots: [], correct: "" },
+  // explanation/optionFeedback: Rueckmeldung NACH dem Antworten (Schritt 14a).
+  // "explanation" gilt fuer die ganze Frage und erscheint unabhaengig von der
+  // Wahl, "optionFeedback" liegt parallel zu "options" und erscheint nur zur
+  // tatsaechlich gewaehlten Antwort. Beide leer = kein Feedback, wie bisher.
+  [BLOCK_TYPES.QUIZ]:         { question: "", options: ["", "", "", ""], correct: 0, explanation: "", optionFeedback: [] },
+  [BLOCK_TYPES.QUIZ_MULTI]:   { question: "", options: ["", "", "", ""], correct: [0], explanation: "", optionFeedback: [] },
+  [BLOCK_TYPES.TRUE_FALSE]:   { statement: "", correct: true, explanation: "" },
+  [BLOCK_TYPES.LUECKE]:       { text: "___", blanks: [""], explanation: "" },
+  [BLOCK_TYPES.ZUORDNUNG]:    { pairs: [{ left: "", right: "" }, { left: "", right: "" }], explanation: "" },
+  [BLOCK_TYPES.HOTSPOT]:      { question: "", src: "", hotspots: [], correct: "", explanation: "" },
   [BLOCK_TYPES.CHECKLISTE]:   { title: "", items: [""] },
 };
 

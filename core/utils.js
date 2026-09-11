@@ -114,3 +114,23 @@ export function normalizeContent(html) {
     "<$1>"
   );
 }
+
+/**
+ * Kürzt eine Liste paralleler Rich-Text-Felder auf ihren letzten gefüllten
+ * Eintrag (Schritt 14a: `optionFeedback` liegt parallel zu `options`).
+ *
+ * Ohne das trüge jede angefasste Frage ein `["","","",""]` mit sich herum, und
+ * die Schema-Prüfung „nicht länger als options" sagte nichts mehr aus. Ein
+ * leeres contenteditable liefert je nach Browser "" oder "<br>" - deshalb wird
+ * für die Leer-Prüfung das Markup entfernt, nicht nur getrimmt.
+ *
+ * @param {string[]} list
+ * @returns {string[]} leer, wenn kein Eintrag Text enthält
+ */
+export function trimTrailingEmpty(list) {
+  let last = -1;
+  list.forEach((entry, i) => {
+    if (String(entry ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim()) last = i;
+  });
+  return list.slice(0, last + 1).map(entry => String(entry ?? ""));
+}

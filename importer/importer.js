@@ -29,6 +29,7 @@ import { convertCourseDataUrisToAssets } from "../storage/assets.js";
 import { IMPORT_LIMITS } from "../config.js";
 import { t } from "../i18n.js";
 import { closeOverlay } from "../ui/overlay.js";
+import { trimTrailingEmpty } from "../core/utils.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -1227,14 +1228,18 @@ function collectAtmBlocks(el, ctx) {
     if (mcDiv) {
       const labels  = [...mcDiv.querySelectorAll("label")];
       const options = labels.map(l => l.textContent.trim());
-      const correct = labels.findIndex(label => {
-        const fbId = label.getAttribute("for") + "-fb";
-        return mcDiv.querySelector(`#${CSS.escape(fbId)}`)?.classList.contains("atm-richtig");
-      });
+      // Zu jeder Antwort gehoert eine Rueckmeldung <div id="<label-for>-fb">.
+      // Ihre Klasse (atm-richtig/atm-falsch) verraet die Loesung, ihr Text ist
+      // die Begruendung - beides aus derselben Suche, damit die id-Ableitung
+      // nur an einer Stelle steht.
+      const feedbackEls = labels.map(label =>
+        mcDiv.querySelector(`#${CSS.escape(`${label.getAttribute("for")}-fb`)}`) || null);
+      const correct = feedbackEls.findIndex(fb => fb?.classList.contains("atm-richtig"));
       const block = createBlock(BLOCK_TYPES.QUIZ);
       block.question = question;
       block.options  = options.length > 0 ? options : ["", "", "", ""];
       block.correct  = correct >= 0 ? correct : 0;
+      block.optionFeedback = trimTrailingEmpty(feedbackEls.map(fb => fb?.innerHTML.trim() || ""));
       return [block];
     }
     // Zweites, eigenstaendiges MC-Format (typisch fuer Abschlusstests): keine
@@ -1254,11 +1259,10 @@ function collectAtmBlocks(el, ctx) {
         block.options  = labels.map(l => l.textContent.trim());
         const idx = parseInt(el.getAttribute("data-loesung"), 10);
         block.correct  = (Number.isInteger(idx) && idx >= 0 && idx < labels.length) ? idx : 0;
+        // ".erklaerung" gilt der ganzen Frage, nicht einer einzelnen Antwort -
+        // sie wird erst nach dem Antworten eingeblendet (Schritt 14a).
+        block.explanation = el.querySelector(":scope > .erklaerung")?.innerHTML.trim() || "";
         return [block];
-        // ".erklaerung" (Antwort-Begruendung) bewusst nicht uebernommen:
-        // ScriptBase hat noch kein Feld fuer Feedback nach der Antwort
-        // (Arbeitsplan Schritt 14, noch offen) - roh als sichtbaren Text
-        // anzuhaengen wuerde die Antwort direkt unter der Frage verraten.
       }
     }
     // "Mitdenkfrage" ohne Multiple-Choice, aber mit aufklappbarer Loesung
@@ -1450,6 +1454,29 @@ function collectForeignBlocks(el, ctx) {
  * @returns {object|null}
  */
 function scormExportToBlock(el) {
+  const block = scormExportQuestionToBlock(el);
+  if (!block) return null;
+  // Schritt 14a: Rueckmeldungen liegen im eigenen Export als ausgeblendete
+  // Elemente neben der Frage (block-to-html.js#renderFeedbackData). Ohne
+  // diese Gegenrichtung ginge das Feedback bei jedem Export/Import-Rundlauf
+  // verloren - genau die Fehlerklasse, die schon die Box-Beschriftungen
+  // getroffen hat.
+  const perOption = [...el.querySelectorAll(".sb-fbs > .sb-fb-opt")];
+  if (perOption.length > 0) {
+    const list = [];
+    perOption.forEach(fb => {
+      const i = parseInt(fb.getAttribute("data-i"), 10);
+      if (Number.isInteger(i) && i >= 0) list[i] = fb.innerHTML.trim();
+    });
+    // Ein lueckenhaftes data-i darf keine Loecher (undefined) hinterlassen.
+    block.optionFeedback = trimTrailingEmpty(Array.from(list, v => v || ""));
+  }
+  const exp = el.querySelector(".sb-exp");
+  if (exp) block.explanation = exp.innerHTML.trim();
+  return block;
+}
+
+function scormExportQuestionToBlock(el) {
   const kind     = el.getAttribute("data-type") || "quiz";
   const raw      = (el.getAttribute("data-correct") || "").trim();
   const question = el.querySelector(".sb-q")?.innerHTML.trim() || "";
@@ -1835,6 +1862,7 @@ function escapeHtml(str) {
 function stripTags(html) {
   return String(html).replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
 }
+
 
 // ── Leere Antworten (Schritt 11, Prüfkriterium) ─────────────────────
 // Läuft NACH dem Block-Walk über den fertigen Kurs - ein einziger, dafür

@@ -7,7 +7,7 @@
  */
 
 import { BLOCK_TYPES, effectiveImageAlt } from "../core/block-types.js";
-import { uid } from "../core/utils.js";
+import { uid, trimTrailingEmpty } from "../core/utils.js";
 import { sanitizeRichText, sanitizeUrl } from "../content/sanitize.js";
 import { isAssetRef, assetIdFromRef, assetRef, putAsset, getAssetObjectURL } from "../storage/assets.js";
 import { selectBlock, getSelectedBlockId } from "./selection.js";
@@ -458,6 +458,51 @@ function renderMuskel(block, onUpdate) {
 
 // ── Interaktions-Blöcke ───────────────────────────────────────────────
 
+/**
+ * Aufklappbares Rich-Text-Feld für Antwort-Feedback (Schritt 14a).
+ *
+ * Bewusst <details>/<summary> statt eines Umschaltknopfes: Die
+ * Fokus-Wiederherstellung in editor/editor.js indiziert pro Blockhülle einmal
+ * die Felder (`input, textarea, [contenteditable]`) und einmal die <button>.
+ * Ein Knopf je Antwortzeile würde beides verschieben; <summary> ist keines von
+ * beidem, und das Textfeld bleibt auch zugeklappt im DOM - die Reihenfolge
+ * bleibt damit über jedes Neuzeichnen stabil.
+ *
+ * @param {string} html vorhandener Feedbacktext
+ * @param {string} summaryText Beschriftung der Klappe
+ * @param {string} placeholder
+ * @param {(html: string, opts: object) => void} onSave
+ * @returns {HTMLDetailsElement}
+ */
+function feedbackField(html, summaryText, placeholder, onSave) {
+  const details = document.createElement("details");
+  details.className = "quiz-fb";
+  if (html) details.open = true;
+
+  const summary = document.createElement("summary");
+  summary.textContent = summaryText;
+  details.appendChild(summary);
+
+  const text = document.createElement("div");
+  text.className       = "quiz-fb-text";
+  text.innerHTML       = sanitizeRichText(html || "");
+  text.contentEditable = "true";
+  withPlaceholder(text, placeholder);
+  onBlurSave(text, opts => onSave(text.innerHTML, opts));
+  details.appendChild(text);
+  return details;
+}
+
+/** Begründung zur ganzen Frage - für jeden Fragetyp gleich. */
+function appendExplanationField(el, block, onUpdate) {
+  el.appendChild(feedbackField(
+    block.explanation,
+    t('blocks.quiz.explanation'),
+    t('blocks.ph.explanation'),
+    (html, opts) => onUpdate?.({ explanation: html }, opts)
+  ));
+}
+
 function renderQuizBase(block, multi, onUpdate) {
   const el = document.createElement("div");
   el.className = "atm-quiz";
@@ -506,9 +551,22 @@ function renderQuizBase(block, multi, onUpdate) {
 
     row.appendChild(marker);
     row.appendChild(text);
+    row.appendChild(feedbackField(
+      (block.optionFeedback || [])[i],
+      t('blocks.quiz.option_feedback'),
+      t('blocks.ph.option_feedback'),
+      (_html, saveOpts) => {
+        // Wie bei den Antworttexten die ganze Liste aus dem DOM lesen statt
+        // den Index zu merken - sonst schreibt ein spaeter verschobener Block
+        // in den falschen Eintrag.
+        const list = [...opts.querySelectorAll(".quiz-fb-text")].map(n => n.innerHTML);
+        onUpdate?.({ optionFeedback: trimTrailingEmpty(list) }, saveOpts);
+      }
+    ));
     opts.appendChild(row);
   });
   el.appendChild(opts);
+  appendExplanationField(el, block, onUpdate);
   return el;
 }
 
@@ -535,6 +593,7 @@ function renderTrueFalse(block, onUpdate) {
     btns.appendChild(btn);
   });
   el.appendChild(btns);
+  appendExplanationField(el, block, onUpdate);
   return el;
 }
 
@@ -581,6 +640,7 @@ function renderLuecke(block, onUpdate) {
     answers.appendChild(row);
   });
   el.appendChild(answers);
+  appendExplanationField(el, block, onUpdate);
   return el;
 }
 
@@ -627,6 +687,7 @@ function renderZuordnung(block, onUpdate) {
     grid.appendChild(row);
   });
   el.appendChild(grid);
+  appendExplanationField(el, block, onUpdate);
   return el;
 }
 
@@ -738,6 +799,7 @@ function renderHotspot(block, onUpdate) {
     el.classList.add("drop-zone");
     makeDragDropZone(el, setImg);
     el.appendChild(buildImageForm(setImg));
+    appendExplanationField(el, block, onUpdate);
     return el;
   }
 
@@ -947,6 +1009,7 @@ function renderHotspot(block, onUpdate) {
   toolbar.appendChild(hint);
   el.appendChild(toolbar);
 
+  appendExplanationField(el, block, onUpdate);
   return el;
 }
 

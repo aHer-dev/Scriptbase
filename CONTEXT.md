@@ -1784,6 +1784,65 @@ bewusst und richtig weglässt — stecken in einem zugeklappten Bereich. Dieselb
 Datei zeigt dadurch noch **eine** Warnung statt 45 Zeilen. Der Auslöser war
 kein Parser-Fehler, sondern dass echte Warnungen im Rauschen untergingen.
 
+### Schritt 14a — Antwort-Feedback nachgerüstet (abgeschlossen 2026-09-11)
+
+Schließt den letzten bekannten Inhaltsverlust beim Import fremder Kurse (siehe
+Abschnitt „Export gegen Quelldatei gegengeprüft"): 94 Textstellen gingen
+verloren, weil ScriptBase kein Feld für Rückmeldungen nach der Antwort hatte.
+
+**Datenmodell:** zwei optionale, leer vorbelegte Felder. `explanation` gilt der
+ganzen Frage (alle sechs Fragetypen) und erscheint unabhängig von der Wahl;
+`optionFeedback` liegt parallel zu `options` (nur `quiz`/`quiz_multi`) und
+erscheint nur zur tatsächlich gewählten Antwort. Beide entsprechen genau den
+zwei Formen, die das Fremdmaterial liefert (`.erklaerung` bzw. `.atm-feedback`).
+
+**Dateien:** `core/block-types.js` (Vorbelegung), `content/sanitize.js`
+(Bereinigung quer über alle Typen, vor dem `switch` — ein vergessener Zweig
+wäre eine XSS-Lücke, da die Texte aus beliebigen ZIP-Dateien stammen),
+`core/schema.js` (`optionFeedback` nie länger als `options`), `core/utils.js`
+(`trimTrailingEmpty()`, von Editor und Importer gemeinsam genutzt),
+`importer/importer.js` (beide Quellformate plus Rückweg aus dem eigenen
+Export), `exporter/block-to-html.js` (`renderFeedbackData()`, in alle sechs
+Fragetypen eingehängt), `exporter/quiz-runtime.js`, `editor/blocks.js`,
+`design/renderer.js`, `style.css`, alle drei `i18n/`-Dateien.
+
+**Zwei Entwurfsentscheidungen, die Folgefehler vermeiden sollten:**
+
+- Die Texte liegen als eigene, mit `hidden` ausgeblendete Elemente im Paket
+  (`.sb-fbs` je Antwort, `.sb-exp` je Frage), nicht im sichtbaren Markup —
+  sonst stünde die Begründung unter der Frage, bevor jemand geantwortet hat.
+  `quiz-runtime.js#showFb()` setzt die Kopfzeile weiterhin als `textContent`
+  und hängt nur den bereits bereinigten Detailtext als `innerHTML` an.
+- `importer.js#scormExportToBlock()` liest dieselben Elemente wieder ein. Ohne
+  diese Gegenrichtung wäre das Feedback beim ersten Export/Import-Rundlauf
+  lautlos verschwunden — exakt die Fehlerklasse, die vorher schon die
+  Box-Beschriftungen getroffen hatte.
+
+Im Editor ist das Feedback eine aufklappbare `<details>`-Zeile, bewusst kein
+Umschaltknopf: `editor/editor.js` stellt den Fokus über den Index in
+`input, textarea, [contenteditable]` beziehungsweise in der `<button>`-Reihe
+der Blockhülle wieder her. Ein Knopf je Antwortzeile hätte beide Zählungen
+verschoben — derselbe Fehler, der schon im Review nach Schritt 12 auftrat.
+`<summary>` ist keines von beidem, und das Textfeld bleibt auch zugeklappt im
+DOM, die Reihenfolge damit über jedes Neuzeichnen stabil.
+
+**Prüfung:** `npm test` 210 → **215** (Import beider Quellformate, Gegenprobe
+„keine leere Liste ohne Feedback", Export/Re-Import-Rundlauf, Rundlauf mit
+Lücke in den Rückmeldungen, Laufzeitanzeige über den echten `blockToHTML()`,
+Gegenprobe „vor dem Antworten unsichtbar"). An `beugesehnen_SCORM.zip`
+nachgewiesen: alle 40 Fragen tragen Rückmeldungen (28 je Antwort, 12 als
+Begründung), die Verlustmessung fällt von 131 auf 37 nicht wiedergefundene
+Textstellen. Die verbliebenen 37 sind sämtlich gewollt oder Messartefakte: 11
+Kapitel-Wegmarken, 9 Strichnormalisierungen, 14 Beschriftungen der sieben
+leeren Bildplatzhalter, 2 durch das feste Label ersetzte Lernziel-Überschriften,
+1 Knopfbeschriftung. Blockzahl unverändert 380 (gegen einen `git worktree` auf
+HEAD gemessen, statt sie zu schätzen). **Keine Browserprüfung** (Playwright hier
+nicht installiert) — die Laufzeitanzeige ist in jsdom mit echten Klicks geprüft.
+
+**Bewusst nicht enthalten:** Hinweise vor dem Antworten, Gewichtung,
+Wiederholungsregeln, Fragenbibliothek, gemischte Antwortreihenfolge — die
+bleiben im regulären Schritt 14.
+
 ### Testgrundlage / spätere Moodle-Abnahme
 
 - **Verbindliches Testziel:** jeweils aktuellste stabile Moodle-Version;

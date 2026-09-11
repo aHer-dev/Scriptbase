@@ -1686,6 +1686,9 @@ input[type="range"].layout-range::-moz-range-thumb {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  /* Die Feedback-Klappe (Schritt 14a) ist drittes Flex-Kind und soll unter
+     dem Antworttext stehen, nicht daneben - siehe .quiz-fb unten. */
+  flex-wrap: wrap;
 }
 .quiz-option-marker {
   flex-shrink: 0;
@@ -1707,6 +1710,38 @@ input[type="range"].layout-range::-moz-range-thumb {
   min-height: 1.2em;
 }
 .quiz-option-text:focus { border-bottom: 1px solid var(--ed-accent-border); }
+
+/* ── Antwort-Feedback (Schritt 14a) ─────────────────────────── */
+/* Zugeklappt eine unauffaellige Zeile, damit die Frage selbst die
+   Hauptsache bleibt; das Textfeld liegt auch zugeklappt im DOM (siehe
+   editor/blocks.js#feedbackField zur Fokus-Wiederherstellung). */
+.quiz-fb {
+  flex-basis: 100%;
+  margin: 4px 0 2px 28px;
+  font-size: 12.5px;
+}
+.quiz-fb > summary {
+  cursor: pointer;
+  color: var(--ed-text-muted);
+  user-select: none;
+  list-style: none;
+  padding: 2px 0;
+}
+.quiz-fb > summary::before { content: "＋ "; }
+.quiz-fb[open] > summary::before { content: "− "; }
+.quiz-fb > summary::-webkit-details-marker { display: none; }
+.quiz-fb > summary:hover { color: var(--ed-text); }
+.quiz-fb-text {
+  outline: none;
+  color: var(--ed-text);
+  min-height: 1.2em;
+  padding: 4px 8px;
+  border-left: 2px solid var(--ed-glass-border);
+}
+.quiz-fb-text:focus { border-left-color: var(--ed-accent-border); }
+/* Begruendung zur ganzen Frage: gleiche Optik, aber nicht eingerueckt -
+   sie gehoert nicht zu einer einzelnen Antwortzeile. */
+.atm-quiz > .quiz-fb { margin-left: 0; margin-top: 10px; }
 
 /* ── True / False ───────────────────────────────────────────── */
 .tf-buttons { display: flex; gap: 8px; margin-top: 10px; }

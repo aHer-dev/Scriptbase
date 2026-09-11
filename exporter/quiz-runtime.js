@@ -21,10 +21,39 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
     } catch (e) { /* kein CustomEvent-Konstruktor – Anzeige bleibt dann leer */ }
   }
 
-  function showFb(el, correct, wrongHint) {
+  // Rueckmeldung zur Frage (Schritt 14a): die Texte liegen ausgeblendet im
+  // Paket (.sb-fbs je Antwort, .sb-exp fuer die ganze Frage) und werden erst
+  // hier eingeblendet - vorher stuende die Begruendung unter der Frage.
+  // "chosen" ist die Liste der tatsaechlich gewaehlten Antwort-Indizes; bei
+  // Fragetypen ohne Antwortliste (Wahr/Falsch, Luecke, Zuordnung, Hotspot)
+  // bleibt sie leer und es kommt nur die allgemeine Begruendung.
+  function feedbackHtml(quiz, chosen) {
+    var parts = [], list = quiz ? quiz.querySelector(".sb-fbs") : null, i, el;
+    if (list && chosen) {
+      for (i = 0; i < chosen.length; i++) {
+        el = list.querySelector('.sb-fb-opt[data-i="' + chosen[i] + '"]');
+        if (el) parts.push(el.innerHTML);
+      }
+    }
+    var exp = quiz ? quiz.querySelector(".sb-exp") : null;
+    if (exp) parts.push(exp.innerHTML);
+    return parts.join(" ");
+  }
+
+  function showFb(el, correct, quiz, chosen) {
     el.hidden = false;
-    el.textContent = correct ? "✓ Richtig!" : ("✗ Leider falsch." + (wrongHint ? " " + wrongHint : ""));
     el.className = "sb-fb " + (correct ? "sb-fb--ok" : "sb-fb--err");
+    // Kopfzeile als textContent, damit sie nie als HTML gedeutet wird. Der
+    // Detailtext darf Formatierung behalten - er ist beim Export durch
+    // sanitizeRichText() gelaufen (block-to-html.js#renderFeedbackData).
+    el.textContent = correct ? "✓ Richtig!" : "✗ Leider falsch.";
+    var detail = feedbackHtml(quiz, chosen);
+    if (detail) {
+      var d = document.createElement("span");
+      d.className = "sb-fb-detail";
+      d.innerHTML = detail;
+      el.appendChild(d);
+    }
   }
 
   // ── MC, eine richtige Antwort ──────────────────────────────────────
@@ -44,7 +73,7 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
           if (parseInt(b.dataset.i, 10) === correct) b.classList.add("sb-opt--ok");
           else if (b === btn && !isCorrect)           b.classList.add("sb-opt--err");
         });
-        showFb(fb, isCorrect);
+        showFb(fb, isCorrect, quiz, [idx]);
         track(quiz.dataset.id, "choice", String(idx), isCorrect);
       });
     });
@@ -76,7 +105,7 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
         else if (cb.checked)           lbl.classList.add("sb-opt--err");
       });
       quiz.querySelector(".sb-submit").disabled = true;
-      showFb(fb, isCorrect);
+      showFb(fb, isCorrect, quiz, selected);
       track(quiz.dataset.id, "choice", selected.join(","), isCorrect);
     });
   });
@@ -94,7 +123,7 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
           if ((b.dataset.val === "true") === correct) b.classList.add("sb-opt--ok");
           else if (b === btn && !isCorrect)           b.classList.add("sb-opt--err");
         });
-        showFb(fb, isCorrect);
+        showFb(fb, isCorrect, quiz, null);
         track(quiz.dataset.id, "true-false", btn.dataset.val, isCorrect);
       });
     });
@@ -136,7 +165,7 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
         responses.push(sel.value.trim());
       });
       quiz.querySelector(".sb-submit").disabled = true;
-      showFb(fb, allCorrect);
+      showFb(fb, allCorrect, quiz, null);
       track(quiz.dataset.id, "fill-in", responses.join("|"), allCorrect);
     });
   });
@@ -155,7 +184,7 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
         responses.push(sel.value);
       });
       quiz.querySelector(".sb-submit").disabled = true;
-      showFb(fb, allCorrect);
+      showFb(fb, allCorrect, quiz, null);
       track(quiz.dataset.id, "matching", responses.join("|"), allCorrect);
     });
   });
@@ -225,7 +254,7 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
           if (d.dataset.id === correct) d.classList.add("sb-opt--ok");
           else if (d === dot && !isCorrect) d.classList.add("sb-opt--err");
         });
-        showFb(fb, isCorrect);
+        showFb(fb, isCorrect, quiz, null);
         track(quiz.dataset.id, "performance", dot.dataset.id, isCorrect);
       });
     });

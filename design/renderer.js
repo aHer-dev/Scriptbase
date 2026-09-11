@@ -348,6 +348,12 @@ details.atm-loesung[open] summary { margin-bottom: 8px; padding-bottom: 6px; bor
 .sb-fb { margin-top: 12px; padding: 8px 14px; border-radius: 6px; font-weight: 600; }
 .sb-fb--ok  { background: rgba(34,197,94,0.2);  color: #16a34a; }
 .sb-fb--err { background: rgba(239,68,68,0.15); color: #dc2626; }
+/* Begruendung/Rueckmeldung (Schritt 14a) - eigener Absatz unter der
+   Kopfzeile, in normaler Schriftstaerke, damit "Richtig/Falsch" die
+   Kopfzeile bleibt und der erklaerende Text nicht mitschreit. */
+.sb-fb-detail { display: block; margin-top: 6px; font-weight: 400; line-height: 1.55; }
+.sb-fb-detail p:first-child { margin-top: 0; }
+.sb-fb-detail p:last-child  { margin-bottom: 0; }
 [hidden] { display: none !important; }
 .sb-blank {
   border: 1.5px solid var(--cf-quiz); border-radius: 4px;

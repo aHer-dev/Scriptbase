@@ -141,6 +141,32 @@ function renderMuskel(block) {
 
 // ── Interaktion ───────────────────────────────────────────────────────
 
+/**
+ * Versteckte Rueckmeldungen zur Frage (Schritt 14a). Sie stehen als eigene,
+ * mit `hidden` ausgeblendete Elemente im Paket - quiz-runtime.js blendet sie
+ * erst nach dem Antworten ein. Ausdruecklich NICHT im sichtbaren Text: sonst
+ * stuende die Begruendung schon unter der Frage, bevor jemand geantwortet hat.
+ *
+ * Beide Teile sind zugleich das Format, das importer.js#scormExportToBlock()
+ * wieder einliest - ohne diese Gegenrichtung waere das Feedback nach einem
+ * Export/Import-Rundlauf erneut verloren.
+ * @param {object} block
+ * @returns {string} "" wenn nichts hinterlegt ist
+ */
+function renderFeedbackData(block) {
+  const perOption = (block.optionFeedback || [])
+    .map((fb, i) => (stripHTML(fb || "").trim()
+      ? `<div class="sb-fb-opt" data-i="${i}">${sanitizeRichText(fb)}</div>`
+      : ""))
+    .join("");
+  const parts = [];
+  if (perOption) parts.push(`<div class="sb-fbs" hidden>${perOption}</div>`);
+  if (stripHTML(block.explanation || "").trim()) {
+    parts.push(`<div class="sb-exp" hidden>${sanitizeRichText(block.explanation)}</div>`);
+  }
+  return parts.join("");
+}
+
 function renderQuiz(block) {
   if (!block.options?.length) return "";
   // Wie bei renderQuizMulti: ein fehlender/ungueltiger Index darf nicht
@@ -155,7 +181,7 @@ function renderQuiz(block) {
   return `<div class="sb-quiz" data-type="quiz" data-id="${attr(block.id)}" data-correct="${correct}">
   <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-opts">${opts}</div>
-  <p class="sb-fb" hidden></p>
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
 </div>`;
 }
 
@@ -177,7 +203,7 @@ function renderQuizMulti(block) {
   <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-opts">${opts}</div>
   <button class="sb-submit">Prüfen</button>
-  <p class="sb-fb" hidden></p>
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
 </div>`;
 }
 
@@ -189,7 +215,7 @@ function renderTrueFalse(block) {
     <button class="sb-opt" data-val="true">Wahr</button>
     <button class="sb-opt" data-val="false">Falsch</button>
   </div>
-  <p class="sb-fb" hidden></p>
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
 </div>`;
 }
 
@@ -207,7 +233,7 @@ function renderLuecke(block) {
   return `<div class="sb-quiz" data-type="luecke" data-id="${attr(block.id)}" data-answers='${answersJSON}' data-options='${optsJSON}'>
   <p class="sb-q">${textHtml}</p>
   <button class="sb-submit">Prüfen</button>
-  <p class="sb-fb" hidden></p>
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
 </div>`;
 }
 
@@ -226,7 +252,7 @@ function renderZuordnung(block) {
   return `<div class="sb-quiz" data-type="zuordnung" data-id="${attr(block.id)}">
   <table class="sb-match">${rows}</table>
   <button class="sb-submit">Prüfen</button>
-  <p class="sb-fb" hidden></p>
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
 </div>`;
 }
 
@@ -244,7 +270,7 @@ function renderHotspot(block) {
     <img src="${attr(src)}" alt="" style="width:100%;display:block;border-radius:6px">
     ${dots}
   </div>
-  <p class="sb-fb" hidden></p>
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
 </div>`;
 }
 

@@ -163,6 +163,13 @@ export function sanitizeCourse(course) {
 }
 
 function sanitizeBlockInPlace(block) {
+  // Antwort-Feedback (Schritt 14a) quer ueber alle Fragetypen, statt in jedem
+  // der sechs case-Zweige einzeln: die Texte stammen beim Import aus einer
+  // beliebigen fremden ZIP-Datei und muessen denselben Weg nehmen wie Frage
+  // und Antwortoptionen. Ein vergessener Zweig waere eine XSS-Luecke.
+  if (block.explanation !== undefined) block.explanation = sanitizeRichText(block.explanation);
+  if (Array.isArray(block.optionFeedback)) block.optionFeedback = block.optionFeedback.map(sanitizeRichText);
+
   switch (block.type) {
     case BLOCK_TYPES.TEXT:
     case BLOCK_TYPES.HEADING:

@@ -94,6 +94,14 @@ function validateBlock(block, loc, seenBlockIds, fail) {
 
 /** Prüft nur Felder, deren falscher Wert Renderer/Exporter zum Absturz bringen könnte. */
 function validateBlockFields(block, loc, fail) {
+  // optionFeedback liegt parallel zu options (Schritt 14a). Ein laengeres
+  // Array hiesse, dass Rueckmeldungen zu Antworten existieren, die es nicht
+  // gibt - beim Export wuerden sie stillschweigend verschluckt.
+  if (Array.isArray(block.optionFeedback) && Array.isArray(block.options) &&
+      block.optionFeedback.length > block.options.length) {
+    fail(`${loc}.optionFeedback hat mehr Eintraege als options.`);
+  }
+
   switch (block.type) {
     case "heading":
       if (block.level !== undefined && (!Number.isInteger(block.level) || block.level < 1 || block.level > 6)) {

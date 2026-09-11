@@ -232,6 +232,8 @@ Prüfkriterium: Neue Aktivitäten funktionieren nach Reload und im Export. Teilp
 
 **14a — Antwort-Feedback nachrüsten** (vorgezogener erster Teil von Schritt 14)
 
+**Status: abgeschlossen (2026-09-11).** Siehe CONTEXT.md, Abschnitt „Schritt 14a". `npm test`: 215/215. Nachgewiesen an `beugesehnen_SCORM.zip`: alle 40 Fragen tragen jetzt Rückmeldungen (28 je Antwort, 12 als Begründung), die Verlustmessung fällt von 131 auf 37 nicht wiedergefundene Textstellen — die verbliebenen 37 sind sämtlich gewollt oder Messartefakte (11 Kapitel-Wegmarken, 9 Strichnormalisierungen, 14 Beschriftungen leerer Bildplatzhalter, 2 ersetzte Lernziel-Überschriften, 1 Knopfbeschriftung). Keine Browserprüfung (Playwright hier nicht installiert).
+
 Anlass: Beim Vergleich von `Dateien/beugesehnen_SCORM.zip` mit dem daraus erzeugten ScriptBase-Export (2026-09-11) sind von 884 geprüften Textstellen 94 nicht im Export angekommen — **alle** aus derselben Ursache: ScriptBase hat kein Feld für Feedback nach der Antwort. Die Fragen funktionieren, aber wer falsch klickt, erfährt nicht warum. Das ist der letzte verbliebene inhaltliche Verlust beim Import fremder Kurse.
 
 Dateien: `core/block-types.js`, `core/schema.js`, `content/sanitize.js`, `editor/blocks.js`, `exporter/block-to-html.js`, `exporter/quiz-runtime.js`, `importer/importer.js`, `i18n/{de,en,et}.js`, `style.css`.
@@ -243,12 +245,12 @@ Datenmodell (zwei Felder, beide optional und leer vorbelegt — die Quelldaten l
 | `explanation: ""` | alle Fragetypen | `.erklaerung` (1× je Frage, 10 Fundstellen) | nach dem Antworten, unabhängig von der Wahl |
 | `optionFeedback: []` | `quiz`, `quiz_multi` | `.atm-feedback` (je Antwortoption, 84 Fundstellen) | nur zur tatsächlich gewählten Option |
 
-- [ ] **Datenmodell und Absicherung zuerst.** Felder in `core/block-types.js` ergänzen (`QUIZ`, `QUIZ_MULTI`, `TRUE_FALSE`, `LUECKE`, `ZUORDNUNG`, `HOTSPOT`). In `content/sanitize.js#sanitizeCourse()` neben `question`/`options` mitbereinigen (`sanitizeRichText`) — sonst wandert ungeprüftes Fremd-HTML aus dem Import direkt in den Export. In `core/schema.js` prüfen, dass `optionFeedback` nie länger als `options` ist.
-- [ ] **Importer: Texte einsammeln.** Der `.atm-mc`-Zweig (`importer/importer.js:1228`) findet das Feedback-Element bereits, um die richtige Antwort zu bestimmen (`label[for] + "-fb"`) — nur der Text wird verworfen. Im `data-loesung`-Zweig (`importer/importer.js:1249`) den `.erklaerung`-Block übernehmen; der Kommentar dort, der die Auslassung begründet, wird damit hinfällig und muss weg.
-- [ ] **Export und Wiedergabe.** `exporter/quiz-runtime.js#showFb()` hat bereits einen ungenutzten dritten Parameter `wrongHint` — dort andocken. Texte als `data-`Attribute bzw. versteckte Elemente ausgeben, gefüllt wird erst per Klick. Für `quiz_multi` gilt: Feedback der angekreuzten Optionen sammeln, nicht nur der ersten.
-- [ ] **Editor.** In `renderQuizBase()` (`editor/blocks.js:461`) je Antwortzeile ein aufklappbares Feedback-Feld, plus ein Begründungsfeld unter der Frage. Wichtig: die bestehende Fokus-Wiederherstellung indiziert Buttons pro Blockhülle — zusätzliche Bedienelemente je Zeile müssen dort mitgezählt werden, sonst springt der Fokus beim Löschen einer Option auf die falsche Zeile (derselbe Fehler wie im Review nach Schritt 12).
-- [ ] **Übersetzungen und Gestaltung** in allen drei Sprachdateien und `style.css` (Editor *und* exportiertes Paket).
-- [ ] **Nachweis an echten Daten.** `beugesehnen_SCORM.zip` importieren, exportieren und die Verlustmessung wiederholen: die 94 Textstellen müssen ankommen.
+- [x] **Datenmodell und Absicherung zuerst.** Felder in `core/block-types.js` ergänzen (`QUIZ`, `QUIZ_MULTI`, `TRUE_FALSE`, `LUECKE`, `ZUORDNUNG`, `HOTSPOT`). In `content/sanitize.js#sanitizeCourse()` neben `question`/`options` mitbereinigen (`sanitizeRichText`) — sonst wandert ungeprüftes Fremd-HTML aus dem Import direkt in den Export. In `core/schema.js` prüfen, dass `optionFeedback` nie länger als `options` ist.
+- [x] **Importer: Texte einsammeln.** Der `.atm-mc`-Zweig (`importer/importer.js:1228`) findet das Feedback-Element bereits, um die richtige Antwort zu bestimmen (`label[for] + "-fb"`) — nur der Text wird verworfen. Im `data-loesung`-Zweig (`importer/importer.js:1249`) den `.erklaerung`-Block übernehmen; der Kommentar dort, der die Auslassung begründet, wird damit hinfällig und muss weg.
+- [x] **Export und Wiedergabe.** `exporter/quiz-runtime.js#showFb()` hat bereits einen ungenutzten dritten Parameter `wrongHint` — dort andocken. Texte als `data-`Attribute bzw. versteckte Elemente ausgeben, gefüllt wird erst per Klick. Für `quiz_multi` gilt: Feedback der angekreuzten Optionen sammeln, nicht nur der ersten.
+- [x] **Editor.** In `renderQuizBase()` (`editor/blocks.js:461`) je Antwortzeile ein aufklappbares Feedback-Feld, plus ein Begründungsfeld unter der Frage. Wichtig: die bestehende Fokus-Wiederherstellung indiziert Buttons pro Blockhülle — zusätzliche Bedienelemente je Zeile müssen dort mitgezählt werden, sonst springt der Fokus beim Löschen einer Option auf die falsche Zeile (derselbe Fehler wie im Review nach Schritt 12).
+- [x] **Übersetzungen und Gestaltung** in allen drei Sprachdateien und `style.css` (Editor *und* exportiertes Paket).
+- [x] **Nachweis an echten Daten.** `beugesehnen_SCORM.zip` importieren, exportieren und die Verlustmessung wiederholen: die 94 Textstellen müssen ankommen.
 
 Prüfkriterium: Ein Reimport von `beugesehnen_SCORM.zip` verliert keine Antwort-Erklärung mehr. Feedback erscheint erst nach dem Antworten, überlebt Speichern/Neuladen und Export, und verändert Punktzahl, `cmi.suspend_data` und Abschlussmeldung an Moodle nicht.
 
@@ -295,7 +297,7 @@ Prüfkriterium: Exporte lassen sich im vorgesehenen Moodle-Modul verwenden und l
 | --- | --- | --- |
 | R1: Verlässliche Grundlage | 01–08; lokale Prüfung plus frühestmöglicher Moodle-Test | Schritte 01–08 lokal abgeschlossen (2026-09-09, 122/122 Tests); **echter Moodle-Test steht noch aus** (siehe Zwischenabnahme 1 unten) |
 | R2: Professionelle Bedienung | 09–12 | Schritte 09–12 lokal abgeschlossen (2026-09-10, 146/146 Tests); **Zwischenabnahme 2 (echte Moodle-Prüfung mit vollständigem Testkurs) steht noch aus** |
-| R3: Vielseitige Gestaltung und Lernfunktionen | 13–14 | Offen. **14a (Antwort-Feedback) ist als nächste Arbeitseinheit vorgezogen** — es schließt den letzten bekannten Inhaltsverlust beim Import fremder Kurse und hängt nicht an Schritt 13. |
+| R3: Vielseitige Gestaltung und Lernfunktionen | 13–14 | Offen. **14a (Antwort-Feedback) abgeschlossen (2026-09-11, 215/215 Tests)** — damit ist der letzte bekannte Inhaltsverlust beim Import fremder Kurse geschlossen. 13 und der Rest von 14 stehen aus. |
 | R3-Abnahme | 15; echte Moodle-Prüfung erforderlich | Offen |
 | R4: Weitere Moodle-Formate | 16 | Offen |
 

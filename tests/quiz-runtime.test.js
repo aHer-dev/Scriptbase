@@ -23,6 +23,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { QUIZ_RUNTIME_JS } from "../exporter/quiz-runtime.js";
+import { blockToHTML } from "../exporter/block-to-html.js";
+import { setDOMPurify } from "../content/sanitize.js";
+import { createNodeDOMPurify } from "./helpers/dompurify-node.js";
+
+// blockToHTML() bereinigt jedes Textfeld - ohne Instanz wirft der erste
+// Aufruf. Im Browser erledigt das app.js#initApp().
+setDOMPurify(createNodeDOMPurify());
 
 function buildQuizMultiDom(dataCorrect) {
   return new JSDOM(`<!doctype html><html><body>
@@ -102,4 +109,68 @@ test("Gegenprobe: quiz (Single-Choice) mit gueltigem data-correct bewertet weite
 
   window.document.querySelectorAll(".sb-opt")[1].click();
   assert.match(window.document.querySelector(".sb-fb").textContent, /richtig/i);
+});
+
+// ── Antwort-Feedback (Schritt 14a) ─────────────────────────────────────
+// Bewusst ueber den ECHTEN Exportpfad (blockToHTML) statt handgeschriebenem
+// Markup: so deckt der Test zugleich ab, dass Export-Format und Laufzeit
+// zueinander passen - genau die Naht, an der das Feedback sonst verloren ginge.
+
+/** @param {object} extra Felder zusaetzlich zum Grundgeruest der Frage */
+function buildFromExport(extra) {
+  const html = blockToHTML({
+    id: "q1", type: "quiz",
+    question: "Welcher Muskel beugt im DIP?",
+    options: ["FDS", "FDP"],
+    correct: 1,
+    ...extra,
+  });
+  return new JSDOM(`<!doctype html><html><body>${html}</body></html>`,
+    { runScripts: "dangerously" });
+}
+
+test("Rueckmeldung zur gewaehlten Antwort und Begruendung erscheinen nach dem Antworten", () => {
+  const dom = buildFromExport({
+    optionFeedback: ["Nicht ganz - der FDS endet an der Mittelphalanx.", "Richtig!"],
+    explanation: "Der FDP ist der einzige aktive DIP-Beuger.",
+  });
+  const { window } = dom;
+  window.eval(QUIZ_RUNTIME_JS);
+
+  window.document.querySelectorAll(".sb-opt")[0].click();   // falsche Antwort
+  const fb = window.document.querySelector(".sb-fb");
+  assert.match(fb.textContent, /Leider falsch/);
+  assert.match(fb.textContent, /FDS endet an der Mittelphalanx/,
+    "die Rueckmeldung zur GEWAEHLTEN Antwort muss erscheinen");
+  assert.match(fb.textContent, /einzige aktive DIP-Beuger/,
+    "die Begruendung zur Frage muss unabhaengig von der Wahl erscheinen");
+  assert.ok(!fb.textContent.includes("Richtig!"),
+    "die Rueckmeldung zu einer NICHT gewaehlten Antwort darf nicht erscheinen");
+});
+
+test("Die Begruendung ist vor dem Antworten nicht sichtbar", () => {
+  // Der Kern des Feature: stuende sie schon unter der Frage, waere die
+  // Antwort verraten, bevor jemand nachgedacht hat.
+  const dom = buildFromExport({
+    optionFeedback: ["", "Richtig!"],
+    explanation: "Der FDP ist der einzige aktive DIP-Beuger.",
+  });
+  const doc = dom.window.document;
+  dom.window.eval(QUIZ_RUNTIME_JS);
+
+  assert.ok(doc.querySelector(".sb-fb").hidden, "die Feedback-Zeile startet ausgeblendet");
+  assert.ok(doc.querySelector(".sb-exp").hidden, "die Begruendung startet ausgeblendet");
+  assert.ok(doc.querySelector(".sb-fbs").hidden, "die Antwort-Rueckmeldungen starten ausgeblendet");
+});
+
+test("Gegenprobe: eine Frage ohne Feedback erzeugt keine leeren Traeger im Paket", () => {
+  const dom = buildFromExport({});
+  const doc = dom.window.document;
+  assert.strictEqual(doc.querySelector(".sb-fbs"), null);
+  assert.strictEqual(doc.querySelector(".sb-exp"), null);
+
+  dom.window.eval(QUIZ_RUNTIME_JS);
+  doc.querySelectorAll(".sb-opt")[1].click();
+  assert.strictEqual(doc.querySelector(".sb-fb").textContent.trim(), "✓ Richtig!",
+    "ohne hinterlegten Text bleibt es bei der Kopfzeile - kein angehaengtes Leerzeichen");
 });

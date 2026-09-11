@@ -76,6 +76,8 @@ export default {
   'blocks.ph.info_content':   'Sisesta märkus…',
   'blocks.ph.question':       'Sisesta küsimus…',
   'blocks.ph.option':         'Valik…',
+  'blocks.ph.option_feedback': 'Miks see vastus on õige või vale…',
+  'blocks.ph.explanation':     'Selgitus, mis kuvatakse pärast vastamist…',
   'blocks.ph.statement':      'Sisesta väide…',
   'blocks.ph.gap_text':       'Sisesta lause ___ lünkadega…',
   'blocks.ph.left':           'Vasak…',
@@ -101,6 +103,8 @@ export default {
   // blocks – quiz
   'blocks.quiz.mc_multi':       '☑ VV – mitu õiget',
   'blocks.quiz.mc_single':      '❓ VV – üks õige',
+  'blocks.quiz.option_feedback': 'Tagasiside sellele vastusele',
+  'blocks.quiz.explanation':     'Küsimuse selgitus',
   'blocks.quiz.correct_title':  'Õige vastus',
   'blocks.quiz.incorrect_title':'Vale vastus – klõpsa märkimiseks',
   'blocks.quiz.true_false':     '⊤ Tõene / Väär',

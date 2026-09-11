@@ -75,6 +75,8 @@ export default {
   'blocks.ph.info_content':   'Enter note…',
   'blocks.ph.question':       'Enter question…',
   'blocks.ph.option':         'Option…',
+  'blocks.ph.option_feedback': 'Why this answer is right or wrong…',
+  'blocks.ph.explanation':     'Explanation shown after answering…',
   'blocks.ph.statement':      'Enter statement…',
   'blocks.ph.gap_text':       'Enter sentence with ___ as gap…',
   'blocks.ph.left':           'Left…',
@@ -100,6 +102,8 @@ export default {
   // blocks – quiz
   'blocks.quiz.mc_multi':       '☑ MC – multiple correct',
   'blocks.quiz.mc_single':      '❓ MC – single correct',
+  'blocks.quiz.option_feedback': 'Feedback for this answer',
+  'blocks.quiz.explanation':     'Explanation for the question',
   'blocks.quiz.correct_title':  'Correct answer',
   'blocks.quiz.incorrect_title':'Wrong answer – click to mark as correct',
   'blocks.quiz.true_false':     '⊤ True / False',

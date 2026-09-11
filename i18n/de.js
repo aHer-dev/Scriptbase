@@ -75,6 +75,8 @@ export default {
   'blocks.ph.info_content':   'Hinweis eingeben…',
   'blocks.ph.question':       'Frage eingeben…',
   'blocks.ph.option':         'Option…',
+  'blocks.ph.option_feedback': 'Warum diese Antwort richtig oder falsch ist…',
+  'blocks.ph.explanation':     'Begründung, die nach dem Antworten erscheint…',
   'blocks.ph.statement':      'Aussage eingeben…',
   'blocks.ph.gap_text':       'Satz mit ___ als Lücke eingeben…',
   'blocks.ph.left':           'Links…',
@@ -100,6 +102,8 @@ export default {
   // blocks – quiz
   'blocks.quiz.mc_multi':       '☑ MC – mehrere richtig',
   'blocks.quiz.mc_single':      '❓ MC – eine richtig',
+  'blocks.quiz.option_feedback': 'Rückmeldung zu dieser Antwort',
+  'blocks.quiz.explanation':     'Begründung zur Frage',
   'blocks.quiz.correct_title':  'Richtige Antwort',
   'blocks.quiz.incorrect_title':'Falsche Antwort – klicken zum Markieren',
   'blocks.quiz.true_false':     '⊤ Wahr / Falsch',

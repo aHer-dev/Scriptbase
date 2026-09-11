@@ -118,8 +118,59 @@ test("Bugfund: atm-test-frage mit data-loesung wird zu einem echten, korrekt bew
   assert.strictEqual(quiz.question, "Welche Antwort ist richtig?");
   assert.deepStrictEqual(quiz.options, ["Falsch A", "Falsch B", "Richtig", "Falsch C"]);
   assert.strictEqual(quiz.correct, 2);
-  const flat = JSON.stringify(course.chapters[0].blocks);
-  assert.ok(!flat.includes("Begruendung"), "die Erklaerung darf die Antwort nicht sichtbar verraten (kein Feld dafuer vorhanden)");
+  // Bis Schritt 14a wurde ".erklaerung" verworfen, weil es kein Feld dafuer
+  // gab. Jetzt landet sie in "explanation" - dem Feld, das erst NACH dem
+  // Antworten eingeblendet wird. Weiterhin gilt: sie darf nicht in die Frage
+  // oder eine Antwortoption geraten, sonst stuende die Loesung sofort da.
+  assert.strictEqual(quiz.explanation, "Begruendung, die nicht sichtbar Teil der Frage werden darf.");
+  assert.ok(!quiz.question.includes("Begruendung"), "die Erklaerung gehoert nicht in den Fragetext");
+  assert.ok(!quiz.options.some(o => o.includes("Begruendung")), "die Erklaerung gehoert in keine Antwortoption");
+});
+
+test("Antwort-Feedback aus .atm-mc landet je Antwort im Block", async () => {
+  // Das Quellformat haengt an jedes <label for="x"> ein <div id="x-fb"> mit
+  // der Begruendung; dessen Klasse (atm-richtig/atm-falsch) bestimmt zugleich
+  // die Loesung. Vor Schritt 14a wurde nur die Klasse gelesen, der Text fiel
+  // weg - bei der realen Datei 84 Textstellen.
+  const frage = `<div class="atm-frage">
+    <p>Welcher Muskel beugt im DIP?</p>
+    <div class="atm-mc">
+      <label for="a1">FDS</label>
+      <div class="atm-feedback atm-falsch" id="a1-fb">Nicht ganz - der FDS endet an der Mittelphalanx.</div>
+      <label for="a2">FDP</label>
+      <div class="atm-feedback atm-richtig" id="a2-fb">Richtig! Der FDP zieht bis zur Endphalanx.</div>
+    </div>
+  </div>`;
+  const zip = await buildTestZip([
+    { title: "Test", body: frage },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const quiz = course.chapters[0].blocks.find(b => b.type === "quiz");
+  assert.ok(quiz, "atm-frage mit atm-mc haette einen Quiz-Block ergeben muessen");
+  assert.strictEqual(quiz.correct, 1, "die atm-richtig-Klasse bestimmt weiterhin die Loesung");
+  assert.deepStrictEqual(quiz.optionFeedback, [
+    "Nicht ganz - der FDS endet an der Mittelphalanx.",
+    "Richtig! Der FDP zieht bis zur Endphalanx.",
+  ]);
+  assert.ok(!quiz.options.some(o => o.includes("Nicht ganz")),
+    "die Rueckmeldung darf nicht in den Antworttext geraten");
+});
+
+test("Gegenprobe: eine Frage ganz ohne Rueckmeldungen speichert keine leere Liste", async () => {
+  // Sonst truege jede importierte Frage ein ["","","",""] mit sich herum und
+  // die Schema-Pruefung "nicht laenger als options" saegte nichts mehr aus.
+  const zip = await buildTestZip([
+    { title: "Test", body: `<div class="atm-quiz" data-correct="1">
+      <p>Frage ohne Feedback?</p><ul><li>A</li><li>B</li></ul></div>` },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const quiz = course.chapters[0].blocks.find(b => b.type === "quiz");
+  assert.deepStrictEqual(quiz.optionFeedback, []);
+  assert.strictEqual(quiz.explanation, "");
 });
 
 test("Bugfund: atm-frage mit <details>-Loesung (Mitdenkfrage) wird zu Aufgabe mit Loesung statt verworfen zu werden", async () => {
@@ -318,4 +369,54 @@ test("Gegenprobe: gleicher Text mit anderem Schweregrad bleibt getrennt", () => 
     { severity: "error", chapter: "A", message: "Bild fehlt" },
   ]);
   assert.equal(groups.length, 2, "eine Warnung darf nicht mit einem Fehler verschmelzen");
+});
+
+test("Rundlauf: Feedback ueberlebt Export und Wiedereinlesen des eigenen Pakets", async () => {
+  // Dieselbe Fehlerklasse, die schon die Box-Beschriftungen getroffen hat:
+  // ein Feld, das der Export schreibt, aber der eigene Importer nicht wieder
+  // liest, verschwindet beim ersten Export/Import-Zyklus lautlos.
+  const { blockToHTML } = await import("../exporter/block-to-html.js");
+  const exportiert = blockToHTML({
+    id: "q1", type: "quiz",
+    question: "Welcher Muskel beugt im DIP?",
+    options: ["FDS", "FDP"],
+    correct: 1,
+    optionFeedback: ["Nicht ganz - der FDS endet an der Mittelphalanx.", "Richtig!"],
+    explanation: "Der FDP ist der einzige aktive DIP-Beuger.",
+  });
+  const zip = await buildTestZip([
+    { title: "Test", body: exportiert },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const quiz = course.chapters[0].blocks.find(b => b.type === "quiz");
+  assert.ok(quiz, "das eigene sb-quiz haette wieder als Quiz-Block ankommen muessen");
+  assert.strictEqual(quiz.correct, 1);
+  assert.deepStrictEqual(quiz.options, ["FDS", "FDP"],
+    "die versteckten Rueckmeldungen duerfen nicht als Antwortoptionen mitgelesen werden");
+  assert.deepStrictEqual(quiz.optionFeedback, [
+    "Nicht ganz - der FDS endet an der Mittelphalanx.",
+    "Richtig!",
+  ]);
+  assert.strictEqual(quiz.explanation, "Der FDP ist der einzige aktive DIP-Beuger.");
+});
+
+test("Rundlauf: eine Luecke in den Rueckmeldungen verschiebt die uebrigen nicht", async () => {
+  // Nur die zweite Antwort hat eine Rueckmeldung - der Export schreibt dann
+  // ausschliesslich data-i="1". Wuerde der Importer die Eintraege einfach der
+  // Reihe nach einsammeln, landete der Text bei Antwort 0.
+  const { blockToHTML } = await import("../exporter/block-to-html.js");
+  const zip = await buildTestZip([
+    { title: "Test", body: blockToHTML({
+      id: "q1", type: "quiz",
+      question: "Frage?", options: ["A", "B", "C"], correct: 2,
+      optionFeedback: ["", "Nur hierzu gibt es einen Hinweis.", ""],
+    }) },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const quiz = course.chapters[0].blocks.find(b => b.type === "quiz");
+  assert.deepStrictEqual(quiz.optionFeedback, ["", "Nur hierzu gibt es einen Hinweis."]);
 });
