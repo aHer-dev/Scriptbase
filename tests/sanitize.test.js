@@ -69,3 +69,26 @@ test("F01: normale http(s)-Bild-URLs funktionieren weiterhin", async () => {
   const html = blockToHTML({ id: "b7", type: "image", src: "https://example.org/bild.jpg", alt: "Beispiel" });
   assert.ok(html.includes('src="https://example.org/bild.jpg"'));
 });
+
+// ── Bugfund (Nachtrag): Single-Choice-Frage ohne hinterlegte Loesung ────────
+// `data-correct="${block.correct ?? 0}"` gab bei fehlendem/ungueltigem Index
+// stillschweigend Option 0 als richtige Antwort aus - dieselbe Luecke, die
+// fuer quiz_multi schon geschlossen war.
+
+test("Bugfund: renderQuiz() gibt bei fehlendem block.correct ein LEERES data-correct aus", async () => {
+  const { blockToHTML } = await import("../exporter/block-to-html.js");
+  const html = blockToHTML({ id: "q1", type: "quiz", question: "Frage?", options: ["A", "B"] });
+  assert.ok(html.includes('data-correct=""'), `erwartet leeres data-correct, war: ${html}`);
+});
+
+test("Bugfund: renderQuiz() verwirft auch einen Index ausserhalb der Optionsliste", async () => {
+  const { blockToHTML } = await import("../exporter/block-to-html.js");
+  const html = blockToHTML({ id: "q2", type: "quiz", question: "Frage?", options: ["A", "B"], correct: 5 });
+  assert.ok(html.includes('data-correct=""'), `erwartet leeres data-correct, war: ${html}`);
+});
+
+test("Gegenprobe: renderQuiz() gibt einen gueltigen Index unveraendert weiter", async () => {
+  const { blockToHTML } = await import("../exporter/block-to-html.js");
+  const html = blockToHTML({ id: "q3", type: "quiz", question: "Frage?", options: ["A", "B"], correct: 1 });
+  assert.ok(html.includes('data-correct="1"'), html);
+});

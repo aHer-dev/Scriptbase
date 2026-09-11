@@ -264,6 +264,7 @@ export async function reset() {
   // faelschlich ueber reset() hinweg bestehen (aufgefallen an genau
   // diesem Test-Isolationsfall, siehe tests/state-tab-conflict.test.js).
   saveState = { ...saveState, conflict: false };
+  baselineOutdated = false;
   setSaveState('saved', null, 0);
   emit();
 }
@@ -402,6 +403,16 @@ function schedulePersist() {
 
 function runPersist() {
   if (!course) return;
+  // Bugfund (Nachtrag): der Konflikt wurde bisher NUR erkannt, wenn dieser Tab
+  // im Moment der Fremdspeicherung bereits eigene Aenderungen hatte. Ein zu
+  // dem Zeitpunkt sauberer Tab merkte nichts - sein Stand war ab da veraltet,
+  // und die erste spaetere Aenderung (oder ein flushPersist() vor Export/
+  // Vorschau) haette den frischeren Stand des anderen Tabs still ueberschrieben.
+  // Deshalb hier, am einzigen Durchlass-Punkt, nachtraeglich eskalieren.
+  if (baselineOutdated && !saveState.conflict) {
+    saveState = { ...saveState, conflict: true };
+    emitSaveState();
+  }
   if (saveState.conflict) return persistChain; // siehe Bugfund-Kommentar in schedulePersist()
   const snapshot = { schemaVersion: APP.schemaVersion, activeChapterId, course, atRevision: revision };
   persistChain = persistChain.then(() => persist(snapshot));
@@ -463,6 +474,9 @@ async function persist(snapshot) {
 // ist das ein echter Konflikt, den nur der Mensch auflösen kann - es wird
 // NICHTS automatisch zusammengeführt oder überschrieben, nur sichtbar gemacht.
 const TAB_ID = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+// true, sobald ein anderer Tab gespeichert hat, waehrend dieser Tab selbst
+// nichts Ungesichertes hatte - siehe onmessage und runPersist().
+let baselineOutdated = false;
 let syncChannel = null;
 try {
   if ('BroadcastChannel' in globalThis) {
@@ -479,6 +493,12 @@ try {
         if (hasLocalChanges && !saveState.conflict) {
           saveState = { ...saveState, conflict: true };
           emitSaveState();
+        } else if (!hasLocalChanges) {
+          // Noch kein Konflikt (hier gibt es nichts, was verloren gehen
+          // koennte), aber der eigene Stand ist ab jetzt aelter als der
+          // gespeicherte. runPersist() macht daraus einen sichtbaren Konflikt,
+          // sobald dieser Tab tatsaechlich schreiben wuerde.
+          baselineOutdated = true;
         }
       }
     };
@@ -504,8 +524,18 @@ function broadcastSaved(atRevision) {
 export function dismissConflict() {
   if (!saveState.conflict) return;
   saveState = { ...saveState, conflict: false };
+  baselineOutdated = false; // sonst wuerde runPersist() den Konflikt sofort neu setzen
   emitSaveState();
-  if (revision !== savedRevision) schedulePersist();
+  // Direkt runPersist() statt schedulePersist(): der Kommentar oben verspricht
+  // ein SOFORTIGES Nachsichern, ein blosser Debounce (400ms) haette den Tab
+  // beim unmittelbaren Schliessen/Weiternavigieren trotzdem ungesichert
+  // gelassen. flushPersist() taugt hier nicht - es schreibt nur, wenn noch ein
+  // Debounce-Timer laeuft, und genau der ist nach dem blockierten Versuch weg.
+  if (revision !== savedRevision) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+    runPersist();
+  }
 }
 
 /**
@@ -600,6 +630,8 @@ export async function loadFromStorage() {
   course = migratedCourse;
   activeChapterId = doc.activeChapterId || (course?.chapters?.[0]?.id ?? null);
   revision = savedRevision = 0;
+  // Frisch aus dem Speicher geladen: der eigene Stand IST der gespeicherte.
+  baselineOutdated = false;
   saveState = { status: 'saved', revision: 0, savedRevision: 0, lastSavedAt: new Date().toISOString(), error: null, quotaExceeded: false, bytes: raw().length, conflict: false };
   emit();
 

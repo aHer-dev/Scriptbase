@@ -216,6 +216,7 @@ export default {
   'validation.quiz_no_question':          'Question has no question text.',
   'validation.quiz_too_few_options':      'Question has fewer than two valid answer options.',
   'validation.quiz_multi_no_correct':      'Question has no answer marked as correct.',
+  'validation.quiz_no_correct':           'Question has no valid correct answer set.',
   'validation.true_false_empty':          'True/false question has no statement.',
   'validation.luecke_incomplete':         'Fill-in-the-blank has no text or no solution.',
   'validation.zuordnung_too_few_pairs':   'Matching task has fewer than two complete pairs.',

@@ -85,6 +85,47 @@ test("Bugfund: sanitizeUrl() verwirft schema-relative URLs (doppelter fuehrender
   assert.strictEqual(sanitizeUrl("./bilder/x.jpg"), "./bilder/x.jpg");
 });
 
+test("Bugfund: sanitizeUrl() verwirft auch die Backslash-Varianten derselben schema-relativen URL", () => {
+  // Beim Aufloesen gegen eine http(s)-Basis behandelt die URL-Spezifikation
+  // "\" wie "/" - "/\host/x" ist also dieselbe externe URL wie "//host/x".
+  // Die erste Fassung der Sperre pruefte nur auf einen zweiten SLASH und
+  // liess damit genau diese klassische Umgehung durch.
+  assert.strictEqual(sanitizeUrl("/\\evil.example/tracker.png"), "");
+  assert.strictEqual(sanitizeUrl("\\\\evil.example/tracker.png"), "");
+  assert.strictEqual(sanitizeUrl("\\/evil.example/tracker.png"), "");
+});
+
+test("Bugfund: sanitizeUrl() entfernt Tab/CR/LF vor der Pruefung (Browser tun das auch)", () => {
+  // Browser loeschen Tab/CR/LF aus einer URL, BEVOR sie sie interpretieren:
+  // "/<TAB>/evil.example" ist fuer sie "//evil.example". Ohne dieselbe
+  // Normalisierung vor der Pruefung waere die Sperre trivial zu umgehen.
+  assert.strictEqual(sanitizeUrl("/\t/evil.example/x"), "");
+  assert.strictEqual(sanitizeUrl("/\n/evil.example/x"), "");
+  // Gegenprobe: ein harmloser Pfad bleibt erhalten (ohne die Steuerzeichen).
+  assert.strictEqual(sanitizeUrl("/bilder\t/x.jpg"), "/bilder/x.jpg");
+});
+
+test("Bugfund: sanitizeRichText() laesst schema-relative Links in <a href> nicht mehr durch", () => {
+  // sanitizeUrl() deckt nur Felder ab, die direkt als Attribut gesetzt werden
+  // (block.src). Rich-Text-Links liefen ueber DOMPurifys Default-URI-Regex,
+  // deren "[^a-z]"-Zweig einen fuehrenden Slash erlaubt - "//evil.example/x"
+  // blieb damit in Fliesstext, Fragen und Tabellenzellen erhalten.
+  const out = sanitizeRichText('<a href="//evil.example/track">klick</a>');
+  assert.ok(!out.includes("evil.example"), `href haette entfernt werden muessen: ${out}`);
+  assert.ok(out.includes("klick"), "der Linktext selbst bleibt erhalten");
+
+  const backslash = sanitizeRichText('<a href="/\\evil.example/track">klick</a>');
+  assert.ok(!backslash.includes("evil.example"), `Backslash-Variante: ${backslash}`);
+});
+
+test("sanitizeRichText(): erlaubte Linkziele bleiben erhalten (https, mailto, relativ, Anker)", () => {
+  assert.ok(sanitizeRichText('<a href="https://example.org/a">x</a>').includes("https://example.org/a"));
+  assert.ok(sanitizeRichText('<a href="mailto:info@example.org">x</a>').includes("mailto:info@example.org"));
+  assert.ok(sanitizeRichText('<a href="../seite.html">x</a>').includes("../seite.html"));
+  assert.ok(sanitizeRichText('<a href="#kapitel-2">x</a>').includes("#kapitel-2"));
+  assert.ok(!sanitizeRichText('<a href="javascript:alert(1)">x</a>').includes("javascript"));
+});
+
 test(
   "sanitizeUrl(): erlaubt asset:<id>-Referenzen (Regression Schritt 05: " +
   "sanitizeCourse() setzte frisch aus Data-URIs erzeugte asset:-Referenzen " +

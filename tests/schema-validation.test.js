@@ -43,6 +43,38 @@ test("validateCourse(): doppelte Kapitel-IDs werden erkannt", () => {
   assert.ok(result.errors.some(e => e.includes("nicht eindeutig")));
 });
 
+test("Bugfund: doppelte Block-IDs werden auch KAPITELUEBERGREIFEND erkannt", () => {
+  // Die Eindeutigkeitspruefung lief mit einem pro Kapitel neu angelegten Set
+  // und sah zwei gleiche IDs in verschiedenen Kapiteln daher als gueltig an.
+  // player/assessment.js#collectQuestionIds() zieht alle Frage-IDs jedoch in
+  // EINE flache Liste, und exporter/scorm-runtime.js fuehrt die Antworten
+  // unter genau dieser ID: beide Fragen teilten sich sonst einen Antwort-Slot,
+  // das Beantworten der einen haette die andere mitbewertet.
+  const result = validateCourse({
+    id: "c1", title: "X",
+    chapters: [
+      { id: "k1", title: "A", order: 0, blocks: [{ id: "dup", type: "text", content: "a" }] },
+      { id: "k2", title: "B", order: 1, blocks: [{ id: "dup", type: "text", content: "b" }] },
+    ],
+  });
+  assert.strictEqual(result.valid, false);
+  assert.ok(result.errors.some(e => e.includes("nicht eindeutig")));
+});
+
+test("validateCourse(): gleiche Block-IDs in verschiedenen Kapiteln sind der EINZIGE neue Fehler", () => {
+  // Gegenprobe zum Test darueber: unterschiedliche IDs bleiben gueltig,
+  // die schaerfere Regel darf keine normalen Kurse ablehnen.
+  const result = validateCourse({
+    id: "c1", title: "X",
+    chapters: [
+      { id: "k1", title: "A", order: 0, blocks: [{ id: "b1", type: "text", content: "a" }] },
+      { id: "k2", title: "B", order: 1, blocks: [{ id: "b2", type: "text", content: "b" }] },
+    ],
+  });
+  assert.deepStrictEqual(result.errors, []);
+  assert.strictEqual(result.valid, true);
+});
+
 test("validateCourse(): unbekannter Blocktyp wird abgelehnt", () => {
   const result = validateCourse({
     id: "c1", title: "X",

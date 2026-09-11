@@ -67,3 +67,39 @@ test("Gegenprobe: gueltiges data-correct funktioniert weiterhin korrekt", () => 
   const fb = window.document.querySelector(".sb-fb");
   assert.match(fb.textContent, /richtig/i);
 });
+
+// ── Dieselbe Luecke bestand bei der Single-Choice-Frage ────────────────────
+// Dort stand im Export `data-correct="${block.correct ?? 0}"`: ohne
+// hinterlegte richtige Antwort wurde stillschweigend Option 0 ausgegeben und
+// jeder Lerner, der die erste Antwort waehlte, als richtig bewertet.
+
+function buildQuizDom(dataCorrect) {
+  return new JSDOM(`<!doctype html><html><body>
+    <div class="sb-quiz" data-type="quiz" data-id="q1" data-correct="${dataCorrect}">
+      <button class="sb-opt" data-i="0">A</button>
+      <button class="sb-opt" data-i="1">B</button>
+      <div class="sb-fb" hidden></div>
+    </div>
+  </body></html>`, { runScripts: "dangerously" });
+}
+
+test("Bugfund: quiz (Single-Choice) mit leerem data-correct wertet Option 0 NICHT als richtig", () => {
+  const dom = buildQuizDom("");
+  const { window } = dom;
+  window.eval(QUIZ_RUNTIME_JS);
+
+  window.document.querySelectorAll(".sb-opt")[0].click();
+  const fb = window.document.querySelector(".sb-fb");
+  assert.match(fb.textContent, /falsch/i);
+  assert.strictEqual(window.document.querySelector(".sb-opt--ok"), null,
+    "ohne definierte richtige Antwort darf keine Option als richtig markiert werden");
+});
+
+test("Gegenprobe: quiz (Single-Choice) mit gueltigem data-correct bewertet weiterhin richtig", () => {
+  const dom = buildQuizDom("1");
+  const { window } = dom;
+  window.eval(QUIZ_RUNTIME_JS);
+
+  window.document.querySelectorAll(".sb-opt")[1].click();
+  assert.match(window.document.querySelector(".sb-fb").textContent, /richtig/i);
+});

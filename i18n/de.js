@@ -216,6 +216,7 @@ export default {
   'validation.quiz_no_question':          'Frage hat keinen Fragetext.',
   'validation.quiz_too_few_options':      'Frage hat weniger als zwei gültige Antwortoptionen.',
   'validation.quiz_multi_no_correct':      'Frage hat keine als richtig markierte Antwort.',
+  'validation.quiz_no_correct':           'Frage hat keine gültige richtige Antwort hinterlegt.',
   'validation.true_false_empty':          'Wahr/Falsch-Frage hat keine Aussage.',
   'validation.luecke_incomplete':         'Lückentext hat keinen Text oder keine Lösung.',
   'validation.zuordnung_too_few_pairs':   'Zuordnung hat weniger als zwei vollständige Paare.',

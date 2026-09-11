@@ -42,6 +42,15 @@ function getPurify() {
   return purifyInstance;
 }
 
+// Erlaubte Ziele für <a href> im Rich Text. Ohne diese Angabe faellt
+// DOMPurify auf seine eigene Default-Regex zurueck, und deren "[^a-z]"-Zweig
+// laesst einen fuehrenden Slash durch - "//evil.com/x" (schema-relativ, also
+// faktisch "https://evil.com/x") blieb dadurch in Fliesstext, Fragen und
+// Tabellenzellen erlaubt, obwohl sanitizeUrl() genau das fuer block.src
+// bereits blockiert. mailto:/tel: bleiben bewusst erlaubt (waren es ueber die
+// DOMPurify-Default-Regex auch bisher schon).
+const SAFE_LINK_URL = /^(?:https?:\/\/|mailto:|tel:|\.{1,2}\/|\/(?![/\\])|#)/i;
+
 // Rich-Text-Policy: Formatierung erlaubt, Struktur/Skripte nicht.
 const RICH_TEXT_CONFIG = Object.freeze({
   ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'u', 's', 'sub', 'sup',
@@ -49,6 +58,7 @@ const RICH_TEXT_CONFIG = Object.freeze({
   ALLOWED_ATTR: ['href', 'title'],
   ALLOW_DATA_ATTR: false,
   ALLOW_ARIA_ATTR: false,
+  ALLOWED_URI_REGEXP: SAFE_LINK_URL,
 });
 
 const PLAIN_TEXT_CONFIG = Object.freeze({ ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
@@ -96,7 +106,13 @@ export function sanitizePlainText(raw) {
 // einschleusen, obwohl die Policy ausdruecklich nur relative Pfade/Anker
 // erlauben soll. Ein einzelner fuehrender Slash (absoluter Pfad, "/bild.jpg")
 // bleibt erlaubt, ein zweiter direkt folgender Slash macht die URL ungueltig.
-const SAFE_URL = /^(?:https?:\/\/|data:image\/|blob:|asset:|\.{1,2}\/|\/(?!\/)|#)/i;
+//
+// Nachtrag: der Backslash muss dabei genauso zaehlen. Beim Aufloesen einer
+// relativen Referenz gegen eine Basis mit "special scheme" (http/https - der
+// Normalfall im Browser wie im LMS) behandelt die URL-Spezifikation "\" wie
+// "/", "/\evil.com/x" ist also dieselbe schema-relative URL wie "//evil.com/x"
+// und muss ebenso abgelehnt werden.
+const SAFE_URL = /^(?:https?:\/\/|data:image\/|blob:|asset:|\.{1,2}\/|\/(?![/\\])|#)/i;
 
 /**
  * Prüft/bereinigt eine URL, die direkt als Attribut verwendet wird.
@@ -104,7 +120,11 @@ const SAFE_URL = /^(?:https?:\/\/|data:image\/|blob:|asset:|\.{1,2}\/|\/(?!\/)|#
  * @returns {string} die URL, oder "" bei gefährlichem/unbekanntem Schema
  */
 export function sanitizeUrl(raw) {
-  const url = String(raw ?? "").trim();
+  // Tab/CR/LF entfernen Browser aus einer URL, BEVOR sie sie interpretieren -
+  // "/<TAB>/evil.com" waere sonst faktisch "//evil.com" und haette die
+  // Schema-relativ-Sperre oben umgangen. Der bereinigte Wert wird auch
+  // zurueckgegeben, damit geprueft und gespeichert dasselbe ist.
+  const url = String(raw ?? "").replace(/[\t\n\r]/g, "").trim();
   if (!url) return "";
   return SAFE_URL.test(url) ? url : "";
 }

@@ -83,6 +83,18 @@ export function validateCourseForExport(course) {
           if (block.type === "quiz_multi" && (!Array.isArray(block.correct) || block.correct.length === 0)) {
             issues.push(issue(SEVERITY.ERROR, "validation.quiz_multi_no_correct", { title: chapter.title }, chapter, block));
           }
+          // Dasselbe fuer die Single-Choice-Frage: block.correct ist hier ein
+          // Index. Fehlt er oder zeigt er ins Leere (importierte/beschaedigte
+          // Datei), ist die Frage nicht bewertbar - vorher wurde in dem Fall
+          // beim Export stillschweigend Option 0 als richtig ausgegeben.
+          if (block.type === "quiz") {
+            const options = block.options || [];
+            const idx = block.correct;
+            const valid = Number.isInteger(idx) && idx >= 0 && idx < options.length && !!stripTags(options[idx]);
+            if (!valid) {
+              issues.push(issue(SEVERITY.ERROR, "validation.quiz_no_correct", { title: chapter.title }, chapter, block));
+            }
+          }
           break;
         }
         case "true_false": {

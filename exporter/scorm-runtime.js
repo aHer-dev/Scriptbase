@@ -91,7 +91,8 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   var initialized   = false;  // F08: LMSInitialize hat TATSAECHLICH "true" geliefert
   var finished      = false;  // "einmaliges Beenden" - mehrfache Trigger duerfen nicht doppelt aufraeumen
   var browseMode    = false;  // review/browse: nur ansehen, nichts fortschreiben
-  var answers       = {};     // questionId -> {correct, submitted} - siehe player/learner-state.js
+  var answers       = Object.create(null); // questionId -> {correct, submitted} - siehe player/learner-state.js
+                              // (prototyplos aus demselben Grund wie VALID_QUESTION_IDS unten)
   var lastChapterId = null;
   var n             = 0;      // naechster freier cmi.interactions-Index (F07: aus _count fortgesetzt)
   var startedAt     = Date.now();
@@ -102,9 +103,13 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   // null = altes Verhalten, keine Filterung (aeltere Aufrufer/Tests ohne
   // questionIds). Ist die Liste vorhanden, ist sie die alleinige Quelle
   // dafuer, welche Frage-IDs im AKTUELLEN Kurs ueberhaupt existieren.
+  // Object.create(null) statt {}: eine Frage-ID "__proto__" waere auf einem
+  // normalen Objekt keine eigene Eigenschaft (der geerbte Setter schluckt die
+  // Zuweisung), die Frage wuerde also faelschlich als "verwaist" gefiltert.
+  // Ohne Prototyp gibt es diesen Sonderfall nicht.
   var VALID_QUESTION_IDS = null;
   if (CFG.questionIds) {
-    VALID_QUESTION_IDS = {};
+    VALID_QUESTION_IDS = Object.create(null);
     for (var qi = 0; qi < CFG.questionIds.length; qi++) VALID_QUESTION_IDS[CFG.questionIds[qi]] = true;
   }
   function isKnownQuestionId(id) {
@@ -281,27 +286,42 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   var MAX_SUSPEND_DATA_LENGTH = 4000;
 
   function encodeSuspendData() {
-    var ids = [];
+    var pairs = [];
     for (var id in answers) {
-      if (Object.prototype.hasOwnProperty.call(answers, id) && answers[id].submitted) ids.push(id);
+      if (Object.prototype.hasOwnProperty.call(answers, id) && answers[id].submitted) {
+        pairs.push(id + ":" + (answers[id].correct ? 1 : 0));
+      }
     }
     var prefix = "v1|" + (lastChapterId || "") + "|";
-    var truncated = false;
-    while (true) {
-      var pairs = [];
-      for (var i = 0; i < ids.length; i++) pairs.push(ids[i] + ":" + (answers[ids[i]].correct ? 1 : 0));
-      var encoded = prefix + pairs.join(",") + "|";
-      if (encoded.length <= MAX_SUSPEND_DATA_LENGTH || ids.length === 0) {
-        if (truncated) console.warn("[SB] cmi.suspend_data ueberschritt " + MAX_SUSPEND_DATA_LENGTH + " Zeichen - aelteste Antworten wurden verworfen, um das SCORM-1.2-Limit (4096) einzuhalten.");
-        return encoded;
-      }
-      ids.shift(); // aelteste zuerst verwerfen
-      truncated = true;
+    // Bugfund: die alte Schleife brach ab, sobald keine Antwort mehr uebrig
+    // war - bei einem ueberlangen Praefix (sehr lange Kapitel-ID) gab sie
+    // trotzdem einen zu langen String zurueck, also genau den stillen
+    // Datenverlust, den die Kuerzung verhindern soll. Passt nicht einmal das
+    // Praefix, faellt lieber das Lesezeichen weg als die ganze Sitzung.
+    if (prefix.length + 1 > MAX_SUSPEND_DATA_LENGTH) {
+      console.warn("[SB] cmi.suspend_data: Kapitel-ID zu lang fuer das SCORM-1.2-Limit - Lesezeichen wird nicht gesichert.");
+      prefix = "v1||";
     }
+    // Von der NEUESTEN Antwort rueckwaerts auffuellen: aelteste fallen zuerst
+    // raus (Einfuegereihenfolge von "answers"). Einmal messen statt den
+    // gesamten String bei jedem verworfenen Eintrag neu zusammenzusetzen -
+    // encodeSuspendData() laeuft bei jeder Antwort und alle 30s erneut.
+    var budget = MAX_SUSPEND_DATA_LENGTH - prefix.length - 1; // abschliessendes "|"
+    var used = 0, keepFrom = pairs.length;
+    for (var i = pairs.length - 1; i >= 0; i--) {
+      var cost = pairs[i].length + (keepFrom < pairs.length ? 1 : 0); // + Komma
+      if (used + cost > budget) break;
+      used += cost;
+      keepFrom = i;
+    }
+    if (keepFrom > 0) {
+      console.warn("[SB] cmi.suspend_data ueberschritt " + MAX_SUSPEND_DATA_LENGTH + " Zeichen - " + keepFrom + " aelteste Antwort(en) wurden verworfen, um das SCORM-1.2-Limit (4096) einzuhalten.");
+    }
+    return prefix + pairs.slice(keepFrom).join(",") + "|";
   }
 
   function decodeSuspendData(raw) {
-    answers = {};
+    answers = Object.create(null);
     lastChapterId = null;
     if (!raw || raw.indexOf("v1|") !== 0) return;
     var parts = raw.split("|");
@@ -390,7 +410,7 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
     var entry = get("cmi.core.entry", "cmi.entry");
     if (entry === "ab-initio") {
       // Neuer Versuch: sauberer Zustand, keine alten Antworten uebernehmen.
-      answers = {};
+      answers = Object.create(null);
       lastChapterId = null;
     } else {
       decodeSuspendData(get("cmi.suspend_data", "cmi.suspend_data"));

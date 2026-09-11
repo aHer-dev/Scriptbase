@@ -186,6 +186,42 @@ test("einfache quiz (Single-Choice) braucht KEIN correct-Array - keine Regressio
   assert.deepStrictEqual(issues, []);
 });
 
+// ── Bugfund (Nachtrag): dieselbe Luecke bestand bei Single-Choice ──────────
+// Die quiz_multi-Pruefung oben wurde ergaenzt, weil ein leeres data-correct
+// in der Runtime als "Option 0 ist richtig" galt. exporter/block-to-html.js
+// hatte fuer die Single-Choice-Frage mit `${block.correct ?? 0}` exakt
+// denselben Fehler - dort aber unbemerkt geblieben.
+
+test("Bugfund: quiz ohne correct -> Fehler (statt beim Export still Option 0 zu waehlen)", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.question = "Frage?";
+  quiz.options = ["A", "B", "", ""];
+  quiz.correct = undefined;
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.ok(issues.some(i => i.messageKey === "validation.quiz_no_correct" && i.severity === SEVERITY.ERROR));
+  assert.strictEqual(hasBlockingErrors(issues), true);
+});
+
+test("Bugfund: quiz mit correct ausserhalb der Optionsliste -> Fehler", () => {
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.question = "Frage?";
+  quiz.options = ["A", "B", "", ""];
+  quiz.correct = 7;
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.ok(issues.some(i => i.messageKey === "validation.quiz_no_correct"));
+});
+
+test("Bugfund: quiz, dessen correct auf eine LEERE Option zeigt -> Fehler", () => {
+  // Index existiert zwar, die Antwort ist aber leer - die Frage waere
+  // unloesbar, obwohl sie genug gefuellte Optionen hat.
+  const quiz = createBlock(BLOCK_TYPES.QUIZ);
+  quiz.question = "Frage?";
+  quiz.options = ["A", "B", "", ""];
+  quiz.correct = 2;
+  const issues = validateCourseForExport(courseWith(quiz));
+  assert.ok(issues.some(i => i.messageKey === "validation.quiz_no_correct"));
+});
+
 // ── Bugfund: hotspot mit correct, das auf keinen vorhandenen Hotspot zeigt ──
 
 test("hotspot mit gueltigem correct (zeigt auf vorhandenen Hotspot) -> kein Befund", () => {

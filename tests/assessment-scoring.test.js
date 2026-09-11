@@ -268,3 +268,37 @@ test("Bugfund: cmi.suspend_data ueberschreitet nie das SCORM-1.2-Limit von 4096 
   const suspendData = api.data["cmi.suspend_data"];
   assert.ok(suspendData.length <= 4096, `cmi.suspend_data ist ${suspendData.length} Zeichen lang, erlaubt sind 4096`);
 });
+
+test("Bugfund: auch eine ueberlange Kapitel-ID sprengt cmi.suspend_data nicht", () => {
+  // Die erste Fassung der Kuerzung verwarf nur Antworten und gab zurueck,
+  // sobald keine mehr uebrig war - das Praefix ("v1|<Kapitel-ID>|") selbst
+  // wurde nie geprueft. core/schema.js begrenzt die Laenge einer Kapitel-ID
+  // nicht, ein importierter Kurs kann sie also beliebig lang mitbringen.
+  const runtimeCode = buildScormRuntime({}, { totalQuestions: 1, questionIds: ["q1"] });
+  const api = makeMockAPI();
+  const { window } = runScormRuntime(runtimeCode, api);
+
+  window.SB.bookmarkChapter("k".repeat(5000));
+  window.SB.track("q1", "choice", "0", true);
+
+  const suspendData = api.data["cmi.suspend_data"];
+  assert.ok(suspendData.length <= 4096, `cmi.suspend_data ist ${suspendData.length} Zeichen lang, erlaubt sind 4096`);
+});
+
+test("Bugfund: eine Frage-ID '__proto__' gilt nicht faelschlich als verwaist", () => {
+  // VALID_QUESTION_IDS/answers waren gewoehnliche Objekte: "obj['__proto__'] = true"
+  // legt dort KEINE eigene Eigenschaft an (der geerbte Setter schluckt die
+  // Zuweisung), hasOwnProperty() meldete die ID daher als unbekannt und die
+  // Antwort waere als "Antwort zu einer geloeschten Frage" verworfen worden.
+  const runtimeCode = buildScormRuntime(
+    { completionTrigger: "on_quiz_pass", passingScore: 50 },
+    { totalQuestions: 1, questionIds: ["__proto__"] }
+  );
+  const api = makeMockAPI();
+  const { window } = runScormRuntime(runtimeCode, api);
+
+  window.SB.track("__proto__", "choice", "0", true);
+
+  assert.strictEqual(Number(api.data["cmi.core.score.raw"]), 100);
+  assert.ok(api.data["cmi.suspend_data"].includes("__proto__:1"));
+});

@@ -101,6 +101,54 @@ test("Gegenprobe: ohne Konflikt speichert der Autosave weiterhin ganz normal", a
   assert.strictEqual(State.getSaveState().conflict, false);
 });
 
+// ── Bugfund (Nachtrag): ein zur Fremdspeicherung SAUBERER Tab merkte nichts ──
+// Die Konflikterkennung griff nur, wenn dieser Tab im Moment der fremden
+// "saved"-Nachricht selbst schon ungesicherte Aenderungen hatte. War er
+// sauber, blieb conflict false - sein Stand war ab da aber veraltet, und die
+// erste spaetere Aenderung haette den frischeren Stand des anderen Tabs
+// stillschweigend ueberschrieben.
+
+test("Bugfund: sauberer Tab erkennt den Konflikt nachtraeglich, sobald er selbst schreiben will", async () => {
+  State.setCourse(sampleCourse());
+  await State.flushPersist(); // vollstaendig gesichert, also sauber
+
+  await announceOtherTabSaved();
+  assert.strictEqual(State.getSaveState().conflict, false,
+    "solange nichts Eigenes offen ist, gibt es noch keinen Konflikt zu melden");
+
+  State.update(c => { c.title = "Darf den fremden Stand nicht ueberschreiben"; });
+  await State.flushPersist();
+
+  assert.strictEqual(State.getSaveState().conflict, true,
+    "beim ersten eigenen Schreibversuch muss der Konflikt sichtbar werden");
+  const persisted = await Projects.loadDocument();
+  assert.strictEqual(persisted.course.title, "Ausgangstitel",
+    "der fremde, frischere Stand wurde ueberschrieben - genau der nachgemeldete Bug");
+});
+
+test("Nach dismissConflict() schreibt der zuvor saubere Tab wieder (kein Dauer-Block)", async () => {
+  State.setCourse(sampleCourse());
+  await State.flushPersist();
+  await announceOtherTabSaved();
+
+  State.update(c => { c.title = "Bewusste Entscheidung fuer diesen Tab"; });
+  await State.flushPersist(); // laeuft in den Konflikt
+
+  State.dismissConflict();    // sichert laut Zusage SOFORT nach
+
+  // Bewusst weniger lang warten als der Autosave-Debounce (400ms) braucht:
+  // mit dem vorherigen schedulePersist() waere hier noch nichts geschrieben,
+  // und ein direkt danach geschlossener Tab haette die Aenderung verloren.
+  let persisted = null;
+  for (let i = 0; i < 15; i++) {
+    await delay(20);
+    persisted = await Projects.loadDocument();
+    if (persisted?.course?.title === "Bewusste Entscheidung fuer diesen Tab") break;
+  }
+  assert.strictEqual(persisted.course.title, "Bewusste Entscheidung fuer diesen Tab");
+  assert.strictEqual(State.getSaveState().conflict, false);
+});
+
 // ── Bugfund: State.setCourse() nahm jedes Objekt ungeprueft an ────────────
 // (siehe Kommentar dort) - kein Schutzwall gegen kuenftige Aufrufer-/
 // Mutator-Bugs, die ein kaputtes Kursobjekt ungebremst nach IndexedDB

@@ -217,6 +217,7 @@ export default {
   'validation.quiz_no_question':          'Küsimusel pole küsimuse teksti.',
   'validation.quiz_too_few_options':      'Küsimusel on vähem kui kaks kehtivat vastusevarianti.',
   'validation.quiz_multi_no_correct':      'Küsimusel pole ühtegi õigeks märgitud vastust.',
+  'validation.quiz_no_correct':           'Küsimusel pole kehtivat õiget vastust määratud.',
   'validation.true_false_empty':          'Õige/vale küsimusel pole väidet.',
   'validation.luecke_incomplete':         'Lünktekstil pole teksti või lahendust.',
   'validation.zuordnung_too_few_pairs':   'Sobitamisülesandel on vähem kui kaks täielikku paari.',

@@ -1482,11 +1482,99 @@ tatsächlich, `setCourse()`-Validierung), `content/sanitize.js`
 `BroadcastChannel`-Instanzen, `content-sanitize`). Reader-/Fokus-/
 Escape-Fixes zusätzlich mit Playwright in echtem Chromium nachgestellt.
 
+### Zweite Review-Runde über dieselben Fixes (2026-09-11)
+
+Nachkontrolle mit `/code-review` (Effort "high", mehrere parallele
+Prüf-Agenten) über genau den Änderungssatz oben. Befund: die kritischen/hohen
+Punkte waren behoben, aber **zwei Fixes waren nur an einer von zwei Stellen
+gezogen worden** - dieselbe Bugklasse blieb daneben offen. Diese Runde
+schließt das plus sechs weitere reale Lücken.
+
+**Dieselbe Bugklasse, andere Stelle (der eigentliche Anlass):**
+- `exporter/block-to-html.js#renderQuiz()`: der quiz_multi-Fix ("leeres
+  `data-correct` heißt NICHT Option 0") fehlte bei der Single-Choice-Frage
+  komplett - `data-correct="${block.correct ?? 0}"` gab ohne hinterlegte
+  Lösung stillschweigend Option 0 als richtig aus. Jetzt leer statt geraten,
+  dazu die passende Export-Blockade (`validation.quiz_no_correct`, neuer
+  i18n-Schlüssel in de/en/et) und eine Härtung in
+  `exporter/quiz-runtime.js` (`NaN` → explizit `-1`).
+- `content/sanitize.js`: `sanitizeUrl()` blockte `//evil.example/x`, aber
+  (a) nicht die Backslash-Varianten (`/\`, `\/`, `\\` - die URL-Spezifikation
+  behandelt `\` gegen eine http(s)-Basis wie `/`), (b) nicht URLs mit
+  eingestreutem Tab/CR/LF (Browser entfernen die VOR der Interpretation,
+  `/<TAB>/evil.example` ist faktisch `//evil.example`) und (c) gar keine
+  Rich-Text-Links: `<a href>` lief über DOMPurifys Default-URI-Regex, deren
+  `[^a-z]`-Zweig einen führenden Slash erlaubt. Jetzt eigene
+  `ALLOWED_URI_REGEXP` (`SAFE_LINK_URL`, mailto:/tel: bleiben erlaubt) und
+  Steuerzeichen-Normalisierung vor der Prüfung. Gegen das TATSÄCHLICH
+  ausgelieferte `vendor/dompurify/purify.min.js` (3.4.15) verifiziert, nicht
+  nur gegen das npm-Paket der Tests.
+
+**Weitere behobene Befunde:**
+- `core/schema.js`: Block-ID-Eindeutigkeit wurde pro Kapitel geprüft (Set pro
+  `validateChapter()`-Aufruf), nicht kursweit. Zwei gleichnamige Fragen in
+  verschiedenen Kapiteln rutschten so durch `setCourse()` und teilten sich
+  beim Export einen Antwort-Slot (`answers[id]`) - das Beantworten der einen
+  hätte die andere mitbewertet.
+- `editor/editor.js`: die neue Fokus-Wiederherstellung merkte sich Buttons
+  über ihre Position. Löscht der Klick selbst eine Zeile (Checkliste,
+  Hotspot), zeigt derselbe Index danach auf den Löschknopf der NACHBARZEILE -
+  ein reflexartiges Enter hätte die falsche Zeile entfernt. Jetzt werden
+  Anzahl und Klasse mitgeprüft; passt etwas nicht, gibt es lieber gar keinen
+  Fokus als den falschen. Außerdem wird die Block-Hülle per Vergleich statt
+  per Attribut-Selektor gesucht (eine `block.id` mit Anführungszeichen hätte
+  `querySelector()` mit einer DOMException aus `render()` geworfen).
+- `core/state.js` (Tab-Konflikt, zweite Hälfte): erkannt wurde nur, wenn
+  dieser Tab im Moment der Fremdspeicherung selbst schon dirty war. Ein zu
+  dem Zeitpunkt SAUBERER Tab merkte nichts, war ab da aber veraltet - seine
+  erste spätere Änderung (oder ein `flushPersist()` vor Export/Vorschau)
+  hätte den frischeren Stand des anderen Tabs still überschrieben. Neues
+  `baselineOutdated`-Flag, das `runPersist()` - der eine Durchlass-Punkt -
+  zum sichtbaren Konflikt eskaliert.
+- `core/state.js#dismissConflict()`: der Kommentar versprach ein SOFORTIGES
+  Nachsichern, tatsächlich lief nur ein 400ms-Debounce. Dabei gezeigt, dass
+  auch `flushPersist()` hier nicht genügt - es schreibt nur, wenn noch ein
+  Debounce-Timer läuft, und genau der ist nach dem blockierten Versuch weg
+  (erst der Test hat das aufgedeckt, der erste Fixversuch war wirkungslos).
+  Jetzt direkter `runPersist()`-Aufruf.
+- `exporter/scorm-runtime.js`: `VALID_QUESTION_IDS`/`answers` waren normale
+  Objekte - eine Frage-ID exakt `"__proto__"` wäre dort nie eine eigene
+  Eigenschaft geworden (geerbter Setter) und die Frage fälschlich als
+  "verwaist" verworfen. Jetzt `Object.create(null)`.
+- `exporter/scorm-runtime.js#encodeSuspendData()`: die Kürzungsschleife brach
+  ab, sobald keine Antwort mehr übrig war - ein überlanges Präfix (sehr lange
+  Kapitel-ID, von `core/schema.js` nicht längenbegrenzt) lieferte trotzdem
+  einen zu langen String, also genau den stillen Datenverlust, den die
+  Kürzung verhindern soll. Zusätzlich lief sie in O(n²) (kompletter
+  Neuaufbau je verworfenem Eintrag) auf einem Pfad, der bei jeder Antwort und
+  alle 30s läuft - jetzt einmal messen, einmal zusammensetzen.
+
+**Prüfung:** `npm test` 172/172 → **190/190** (18 neue Tests: Backslash-/
+Tab-Umgehung, Rich-Text-Links inkl. Gegenproben, Single-Choice ohne Lösung in
+Validierung/Export/Runtime, kapitelübergreifende Block-IDs, `__proto__`-ID,
+überlange Kapitel-ID, sauberer Tab mit nachträglicher Eskalation).
+
+**Bewusst NICHT geändert:**
+- `State.update()` bekommt weiterhin keine `validateCourse()`-Prüfung. Sie
+  liefe bei praktisch jeder Editor-Änderung über den gesamten Kurs - der
+  Preis auf dem heißesten Pfad steht in keinem Verhältnis; `setCourse()`
+  (Import/Laden) bleibt die sinnvolle Schwelle.
+- `findAPI()`s gemeinsamer Hop-Zähler (20) könnte theoretisch eine sehr tief
+  verschachtelte, aber nicht-zirkuläre Fensterkette zu früh aufgeben. In
+  realen LMS-Einbettungen unrealistisch; der Schutz gegen die zirkuläre
+  `opener`-Kette wiegt schwerer.
+- Die doppelte `collectQuestionIds()`/`buildScormRuntime()`-Verdrahtung in
+  `exporter/exporter.js` (Export und Vorschau) bleibt - reine Wartbarkeit,
+  kein Fehlverhalten.
+
 **Verbleibende Einschränkung:** Kein separates Review-Befundedokument
-angelegt - Befunde nur in den beiden Commit-Messages und hier festgehalten.
-Ob über "kritisch"/"hoch" hinaus noch mittlere/niedrige Befunde aus der
-ursprünglichen Review-Runde offen sind, ist damit nicht abschließend
-dokumentiert.
+angelegt - Befunde nur in den Commit-Messages und hier festgehalten. Diese
+Runde ist rein durch Node-Tests und eine direkte Prüfung des vendored
+DOMPurify abgesichert; **keine Browserprüfung**, weil Playwright in dieser
+Umgebung nicht installiert ist. Besonders der Fokus-Fix in `editor/editor.js`
+ist damit nur logisch, nicht im echten Browser nachgestellt - beim nächsten
+Lauf mit Playwright nachholen (Checkliste: Zeile löschen, danach Fokus
+prüfen).
 
 ### Testgrundlage / spätere Moodle-Abnahme
 

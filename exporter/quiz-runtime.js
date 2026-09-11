@@ -29,7 +29,11 @@ export const QUIZ_RUNTIME_JS = `// ScriptBase Quiz Runtime
 
   // ── MC, eine richtige Antwort ──────────────────────────────────────
   document.querySelectorAll('.sb-quiz[data-type="quiz"]').forEach(function (quiz) {
+    // Leeres/ungueltiges data-correct (siehe block-to-html.js#renderQuiz)
+    // ergibt NaN und damit "keine Option ist richtig" - ausdruecklich auf -1
+    // normiert, damit das nicht nur zufaellig durch NaN-Vergleiche stimmt.
     var correct = parseInt(quiz.dataset.correct, 10);
+    if (isNaN(correct)) correct = -1;
     var fb      = quiz.querySelector(".sb-fb");
     quiz.querySelectorAll(".sb-opt").forEach(function (btn) {
       btn.addEventListener("click", function () {

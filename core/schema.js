@@ -38,8 +38,15 @@ export function validateCourse(course) {
     return { valid: false, errors };
   }
 
+  // Block-IDs muessen KURSWEIT eindeutig sein, nicht nur innerhalb eines
+  // Kapitels: player/assessment.js#collectQuestionIds() zieht die IDs aller
+  // Kapitel in EINE flache Liste, und exporter/scorm-runtime.js fuehrt
+  // Antworten unter genau dieser ID. Zwei gleichnamige Fragen in
+  // verschiedenen Kapiteln teilen sich sonst einen Antwort-Slot - das
+  // Beantworten der einen wuerde die andere mitbewerten.
   const seenChapterIds = new Set();
-  course.chapters.forEach((ch, ci) => validateChapter(ch, ci, seenChapterIds, fail));
+  const seenBlockIds = new Set();
+  course.chapters.forEach((ch, ci) => validateChapter(ch, ci, seenChapterIds, seenBlockIds, fail));
 
   if (course.design !== undefined) validateOptionalObject(course.design, "course.design", fail);
   if (course.scorm !== undefined) validateOptionalObject(course.scorm, "course.scorm", fail);
@@ -54,7 +61,7 @@ function validateOptionalObject(value, label, fail) {
   }
 }
 
-function validateChapter(ch, ci, seenChapterIds, fail) {
+function validateChapter(ch, ci, seenChapterIds, seenBlockIds, fail) {
   const loc = `chapters[${ci}]`;
   if (!ch || typeof ch !== "object") { fail(`${loc} ist kein Objekt.`); return; }
 
@@ -67,7 +74,6 @@ function validateChapter(ch, ci, seenChapterIds, fail) {
 
   if (!Array.isArray(ch.blocks)) { fail(`${loc}.blocks ist kein Array.`); return; }
 
-  const seenBlockIds = new Set();
   ch.blocks.forEach((b, bi) => validateBlock(b, `${loc}.blocks[${bi}]`, seenBlockIds, fail));
 }
 

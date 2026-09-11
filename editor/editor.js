@@ -211,7 +211,15 @@ function captureFocusIdentity(target) {
   // sich die Fokus-Rueckgabe.
   const buttons = Array.from(shell.querySelectorAll("button"));
   const buttonIndex = buttons.indexOf(target);
-  if (buttonIndex !== -1) return { kind: "button", blockId, buttonIndex };
+  if (buttonIndex !== -1) {
+    // Zusaetzlich Anzahl und Klasse merken: einige Buttons erzeugen/entfernen
+    // beim Klick selbst Buttons im gleichen Block (Checklisten-Zeile oder
+    // Hotspot loeschen, Zeile hinzufuegen). Danach zeigt derselbe Index auf
+    // einen ANDEREN Knopf - ohne diese Probe landete der Fokus dann z.B. auf
+    // dem Loeschen-Knopf der Nachbarzeile, wo ein reflexartiges Enter die
+    // falsche Zeile entfernt haette.
+    return { kind: "button", blockId, buttonIndex, buttonCount: buttons.length, buttonClass: target.className };
+  }
 
   return null;
 }
@@ -223,12 +231,22 @@ function restoreFocusIdentity(identity) {
   if (identity.kind === "heading") {
     target = container.querySelector(".chapter-heading");
   } else {
-    const shell = container.querySelector(`.block-shell[data-block-id="${identity.blockId}"]`);
+    // Bewusst per Vergleich statt per Attribut-Selektor: block.id ist laut
+    // core/schema.js nur "nicht-leerer String" - ein Anfuehrungszeichen darin
+    // (importierte/beschaedigte Datei) wuerde querySelector() mit einer
+    // DOMException aus render() herauswerfen.
+    const shell = Array.from(container.querySelectorAll(".block-shell"))
+      .find(s => s.dataset.blockId === identity.blockId) || null;
     if (shell) {
       if (identity.kind === "field") {
         target = shell.querySelectorAll(FOCUSABLE_SELECTOR)[identity.fieldIndex] || null;
       } else if (identity.kind === "button") {
-        target = shell.querySelectorAll("button")[identity.buttonIndex] || null;
+        const buttons = shell.querySelectorAll("button");
+        const candidate = buttons[identity.buttonIndex] || null;
+        // Nur zurueckgeben, wenn die Knopfreihe unveraendert ist (siehe
+        // captureFocusIdentity) - sonst lieber gar kein Fokus als der falsche.
+        target = (buttons.length === identity.buttonCount && candidate?.className === identity.buttonClass)
+          ? candidate : null;
       }
     }
   }

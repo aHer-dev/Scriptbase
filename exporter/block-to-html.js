@@ -143,10 +143,16 @@ function renderMuskel(block) {
 
 function renderQuiz(block) {
   if (!block.options?.length) return "";
+  // Wie bei renderQuizMulti: ein fehlender/ungueltiger Index darf nicht
+  // stillschweigend "Option 0 ist richtig" bedeuten (`${undefined ?? 0}`
+  // ergab genau das). Leer bleibt leer - quiz-runtime.js wertet das als
+  // "keine Option richtig", core/validation.js blockiert den Export ohnehin.
+  const hasCorrect = Number.isInteger(block.correct) && block.correct >= 0 && block.correct < block.options.length;
+  const correct = hasCorrect ? String(block.correct) : "";
   const opts = block.options.map((o, i) =>
     `<button class="sb-opt" data-i="${i}">${sanitizeRichText(o || "")}</button>`
   ).join("");
-  return `<div class="sb-quiz" data-type="quiz" data-id="${attr(block.id)}" data-correct="${block.correct ?? 0}">
+  return `<div class="sb-quiz" data-type="quiz" data-id="${attr(block.id)}" data-correct="${correct}">
   <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-opts">${opts}</div>
   <p class="sb-fb" hidden></p>
