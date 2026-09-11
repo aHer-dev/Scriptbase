@@ -1,0 +1,172 @@
+/**
+ * tests/importer-html-import.test.js – Regressionstests fuer importer/importer.js
+ * ====================================================================================
+ * Gefunden beim Debuggen einer realen SCORM-Datei (beugesehnen_SCORM.zip,
+ * Dateien/): der Importer hatte trotz seiner Groesse/Komplexitaet bisher
+ * KEINE eigene Testdatei. Diese Tests laufen ueber den echten oeffentlichen
+ * Einstieg importZipFile() (nicht ueber interne, unexportierte Funktionen) -
+ * echtes JSZip, echtes DOMPurify, echtes fake-indexeddb (siehe
+ * tests/helpers/importer-env.js).
+ */
+
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import {
+  setupImporterTestEnv, confirmImportPreview, buildTestZip, resetIndexedDB,
+} from "./helpers/importer-env.js";
+
+const { State, Importer } = await setupImporterTestEnv();
+
+beforeEach(async () => {
+  // Ueberbleibsel einer vorherigen Vorschau (falls ein Test sie nicht
+  // vollstaendig ausraeumt) duerfen den naechsten Test nicht verwirren -
+  // #statusbar bleibt, den braucht updateReportIndicator() in app.js-Faellen.
+  document.body.innerHTML = '<div id="statusbar"></div>';
+  await resetIndexedDB();
+  await State.reset();
+});
+
+/** Importiert ein ZIP end-to-end und wartet auf den fertig geladenen Kurs. */
+async function importAndConfirm(zip) {
+  const done = Importer.importZipFile(zip);
+  await confirmImportPreview();
+  await done;
+  // convertCourseDataUrisToAssets()/State.setCourse() haengen noch ein
+  // Mikrotask-Ende dran (siehe Importer-Pipeline) - kurz nachwarten statt
+  // sofort zu lesen.
+  await new Promise(r => setTimeout(r, 20));
+  return State.getCourse();
+}
+
+test("Bugfund: seiteneigene <h1> verschwindet, wenn sie dem Manifest-Kapiteltitel entspricht", async () => {
+  const zip = await buildTestZip([
+    { title: "Erstes Kapitel", body: "<h1>Erstes Kapitel</h1><p>Inhalt A</p>" },
+    { title: "Zweites Kapitel", body: "<h1>Zweites Kapitel</h1><p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  assert.strictEqual(course.chapters.length, 2);
+  assert.strictEqual(course.chapters[0].title, "Erstes Kapitel");
+  const headings = course.chapters[0].blocks.filter(b => b.type === "heading");
+  assert.deepStrictEqual(headings, [], "die zum Kapiteltitel redundante <h1> haette entfernt werden muessen");
+  assert.ok(course.chapters[0].blocks.some(b => b.type === "text" && b.content.includes("Inhalt A")));
+});
+
+test("Gegenprobe: eine <h1>, die NICHT dem Kapiteltitel entspricht, bleibt erhalten", async () => {
+  const zip = await buildTestZip([
+    { title: "Kapitelname", body: "<h1>Ein ganz anderer Text</h1><p>Inhalt</p>" },
+    { title: "Zweites Kapitel", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const headings = course.chapters[0].blocks.filter(b => b.type === "heading");
+  assert.strictEqual(headings.length, 1, "eine eigenstaendige Ueberschrift darf nicht verworfen werden");
+  assert.strictEqual(headings[0].content, "Ein ganz anderer Text");
+});
+
+test("Bugfund: scorm-nav/nav-btn/nav-progress/nav-balken werden als Chrome gefiltert", async () => {
+  const nav = `<div class="scorm-nav">
+    <a class="nav-btn" href="a.html">Zurueck</a>
+    <span class="nav-progress">Kapitel 1 von 2<span class="nav-balken"><i style="width:50%"></i></span></span>
+    <a class="nav-btn" href="b.html">Weiter</a>
+  </div>`;
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: `${nav}<p>Echter Inhalt</p>` },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const flat = JSON.stringify(course.chapters[0].blocks);
+  assert.ok(!flat.includes("nav-btn") && !flat.includes("Zurueck") && !flat.includes("Weiter"),
+    "Navigationslinks duerfen nicht als Kursinhalt landen");
+  assert.ok(!flat.includes("Kapitel 1 von 2"), "die Fortschrittsanzeige der Vorlage darf nicht als Kursinhalt landen");
+  assert.ok(flat.includes("Echter Inhalt"), "echter Inhalt neben der Navigation muss erhalten bleiben");
+});
+
+test("Bugfund: ein <button> innerhalb eines <p> hinterlaesst keinen nackten Text", async () => {
+  // <button> ist gueltiger Inhalt eines <p> (Phrasing Content) - der reine
+  // Tag-Element-Filter beim generischen Container-Walk erreicht ein <p> nicht,
+  // weil dessen Handler bisher blind das gesamte innerHTML uebernahm.
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: '<p>Vorher <button type="button">Auswerten</button> nachher</p>' },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const flat = JSON.stringify(course.chapters[0].blocks);
+  assert.ok(!flat.includes("Auswerten"), "der Button-Text darf nicht als sichtbarer Kursinhalt uebrig bleiben");
+  assert.ok(flat.includes("Vorher") && flat.includes("nachher"), "der umgebende echte Text muss erhalten bleiben");
+});
+
+test("Bugfund: atm-test-frage mit data-loesung wird zu einem echten, korrekt bewerteten Quiz-Block", async () => {
+  const frage = `<div class="atm-test-frage" data-loesung="2">
+    <p>Welche Antwort ist richtig?</p>
+    <label><input type="radio" name="t1" value="0"> Falsch A</label>
+    <label><input type="radio" name="t1" value="1"> Falsch B</label>
+    <label><input type="radio" name="t1" value="2"> Richtig</label>
+    <label><input type="radio" name="t1" value="3"> Falsch C</label>
+    <div class="erklaerung">Begruendung, die nicht sichtbar Teil der Frage werden darf.</div>
+  </div>`;
+  const zip = await buildTestZip([
+    { title: "Test", body: `<div class="atm-test">${frage}</div>` },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const quiz = course.chapters[0].blocks.find(b => b.type === "quiz");
+  assert.ok(quiz, "atm-test-frage haette einen Quiz-Block ergeben muessen");
+  assert.strictEqual(quiz.question, "Welche Antwort ist richtig?");
+  assert.deepStrictEqual(quiz.options, ["Falsch A", "Falsch B", "Richtig", "Falsch C"]);
+  assert.strictEqual(quiz.correct, 2);
+  const flat = JSON.stringify(course.chapters[0].blocks);
+  assert.ok(!flat.includes("Begruendung"), "die Erklaerung darf die Antwort nicht sichtbar verraten (kein Feld dafuer vorhanden)");
+});
+
+test("Bugfund: atm-frage mit <details>-Loesung (Mitdenkfrage) wird zu Aufgabe mit Loesung statt verworfen zu werden", async () => {
+  const frage = `<div class="atm-frage">
+    <p>Warum ist der Himmel blau?</p>
+    <details class="atm-loesung"><summary></summary>
+      <p>Wegen der Rayleigh-Streuung.</p>
+    </details>
+  </div>`;
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: frage },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const aufgabe = course.chapters[0].blocks.find(b => b.type === "aufgabe");
+  assert.ok(aufgabe, "die Mitdenkfrage haette als Aufgabe-Block ankommen muessen");
+  assert.ok(aufgabe.content.includes("Warum ist der Himmel blau?"));
+  assert.ok(aufgabe.solution.includes("Rayleigh-Streuung"), "die Loesung darf nicht verloren gehen");
+});
+
+test("Bugfund: ein re-importiertes Merke-Label (<strong>Merke</strong>) wird nicht verdoppelt", async () => {
+  // Simuliert exporter/block-to-html.js#blockToHTML() fuer type "merke":
+  // <div class="atm-merke"><strong>Merke</strong>Inhalt</div>
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: "<div class=\"atm-merke\"><strong>Merke</strong>Wichtiger Hinweis.</div>" },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const merke = course.chapters[0].blocks.find(b => b.type === "merke");
+  assert.ok(merke);
+  assert.ok(!/^<strong>\s*Merke\s*<\/strong>/i.test(merke.content),
+    `das Label haette entfernt werden muessen, blieb aber im content: ${merke.content}`);
+  assert.ok(merke.content.includes("Wichtiger Hinweis"));
+});
+
+test("Gegenprobe: eine echte inhaltliche <strong>Merke</strong>-Passage (kein Export-Label) bleibt erhalten", async () => {
+  // Nur ein Label ALS EINZIGES ERSTES ELEMENT wird entfernt - Fliesstext,
+  // der zufaellig mit einem fett gedruckten "Merke" beginnt, aber danach im
+  // selben Element weitertext, darf nicht verstuemmelt werden.
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: "<div class=\"atm-merke\"><strong>Merke:</strong> das hier ist Teil des Satzes.</div>" },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const merke = course.chapters[0].blocks.find(b => b.type === "merke");
+  assert.ok(merke.content.includes("Merke"), "ein Doppelpunkt-Satzanfang ist kein Export-Label und darf nicht verschwinden");
+});

@@ -198,7 +198,7 @@ async function importZip(file) {
       continue;
     }
 
-    const blocks = htmlToBlocks(html, report, assets);
+    const blocks = htmlToBlocks(html, report, assets, chapterTitle);
     const chapter = createChapter(chapterTitle, 0);
     chapter.blocks = blocks;
     addChapter(course, chapter);
@@ -282,7 +282,7 @@ async function importHtmlFile(file) {
       addChapter(course, chapter);
     });
   } else {
-    const blocks = htmlToBlocks(html, report, assets);
+    const blocks = htmlToBlocks(html, report, assets, courseTitle);
     const chapter = createChapter(courseTitle, 0);
     chapter.blocks = blocks;
     addChapter(course, chapter);
@@ -519,18 +519,50 @@ function extractHtmlTitle(htmlString) {
 
 /**
  * Parst einen HTML-String und gibt ein Array von Block-Objekten zurück.
+ *
+ * Bugfund: der Kapiteltitel kommt bei mehrseitigen Paketen aus dem Manifest
+ * (oder <title>/Dateiname), waehrend die Seite selbst haeufig zusaetzlich
+ * eine eigene <h1> mit demselben Text traegt (siehe htmlToChapters(), die
+ * genau das fuer den EINSEITIGEN Zerlege-Pfad schon beruecksichtigt). Ohne
+ * Abgleich blieb diese <h1> als normaler Block erhalten - der Titel erschien
+ * im Player einmal als generierte Kapitelueberschrift und ein zweites Mal
+ * als erster Inhaltsblock. Nur bei TEXTGLEICHEM Treffer entfernen, sonst
+ * ginge eine Seite verloren, deren erste Ueberschrift bewusst etwas anderes
+ * sagt als der Kapiteltitel.
  * @param {string} htmlString
  * @param {object} [report]
+ * @param {object} [assets]
+ * @param {string|null} [expectedTitle] - der bereits feststehende Kapiteltitel
  * @returns {object[]}
  */
-function htmlToBlocks(htmlString, report = newReport(), assets = emptyAssets()) {
+function htmlToBlocks(htmlString, report = newReport(), assets = emptyAssets(), expectedTitle = null) {
   const prepared = prepareDocument(htmlString, report, assets);
   if (!prepared) return [];
+  stripRedundantPageHeading(prepared.root, expectedTitle);
   const blocks = collectChildBlocks(prepared.root, prepared.ctx);
   // Erst am Ende zählen: während des Walks würden verschachtelte Mappings
   // (z. B. .dis-card mit eigenem Körper) ihre Blöcke doppelt melden.
   blocks.forEach(b => countBlock(report, b.type));
   return blocks;
+}
+
+/** Vergleichsform für Titelabgleich: Weißraum vereinheitlicht, Groß-/Kleinschreibung ignoriert. */
+function normalizeTitleForCompare(s) {
+  return (s || "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * Entfernt die erste Überschrift (h1-h3) aus root, wenn ihr Text exakt dem
+ * bereits feststehenden Kapiteltitel entspricht - siehe htmlToBlocks().
+ * @param {Element} root
+ * @param {string|null} expectedTitle
+ */
+function stripRedundantPageHeading(root, expectedTitle) {
+  if (!expectedTitle) return;
+  const heading = root.querySelector("h1, h2, h3");
+  if (heading && normalizeTitleForCompare(heading.textContent) === normalizeTitleForCompare(expectedTitle)) {
+    heading.remove();
+  }
 }
 
 /**
@@ -728,7 +760,18 @@ function collectBlocks(el, ctx) {
 
   // ── Absatz ─────────────────────────────────────────────────────
   if (tag === "p") {
-    const html = el.innerHTML.trim();
+    // Bugfund: anders als beim generischen Container-Walk (collectChildBlocks)
+    // lief ein <p> bisher direkt ueber sein rohes innerHTML, OHNE Bedien-
+    // elemente darin zu filtern. Ein <button> ist gueltiges Fliesstext-Inhalt
+    // eines <p> und damit kein Einzelfall - hier konkret zwei "Auswerten"/
+    // "Noch einmal"-Buttons eines Selbsttests, deren Beschriftung nach dem
+    // Bereinigen (sanitizeRichText entfernt <button>, behaelt aber den Text)
+    // als nackter Text im Kurs uebrig geblieben waere.
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll("*").forEach(child => {
+      if (isChrome(child, child.tagName.toLowerCase())) child.remove();
+    });
+    const html = clone.innerHTML.trim();
     if (!stripTags(html)) return [];
     const block = createBlock(BLOCK_TYPES.TEXT);
     block.content = html;
@@ -1034,6 +1077,23 @@ function collectAtmBlocks(el, ctx) {
     ["info",      BLOCK_TYPES.INFO],
     ["tipp",      BLOCK_TYPES.TIPP],
   ];
+  // Bugfund (Rundreise-Fehler): exporter/block-to-html.js stellt diesen
+  // Boxen ohne eigenen Titel ein fest verdrahtetes Label als <strong> voran
+  // ("Merke", "Zur Reflexion", ...). Nur h3/h4/h5 galt beim Wiedereinlesen
+  // als Titelzeile (siehe heading?.remove() unten) - das <strong>-Label
+  // blieb also im Inhalt stehen, und der naechste Export zeigte den Titel
+  // ein zweites Mal an. Jeder weitere Export/Import-Durchlauf eines von
+  // ScriptBase selbst erzeugten Pakets haette das Label so vervielfacht.
+  const FIXED_BOX_LABELS = {
+    [BLOCK_TYPES.LERNZIELE]:    "lernziele dieses kapitels",
+    [BLOCK_TYPES.MERKE]:        "merke",
+    [BLOCK_TYPES.ESELSBRUECKE]: "eselsbrücke",
+    [BLOCK_TYPES.TIPP]:         "tipp",
+    [BLOCK_TYPES.REFLEXION]:    "zur reflexion",
+    [BLOCK_TYPES.AUFGABE]:      "aufgabe",
+    [BLOCK_TYPES.KLINIK]:       "klinischer bezug",
+    [BLOCK_TYPES.INFO]:         "info",
+  };
   for (const [pattern, blockType] of LERNBOX_MAP) {
     if (!atm(pattern)) continue;
     const block   = createBlock(blockType);
@@ -1043,6 +1103,16 @@ function collectAtmBlocks(el, ctx) {
     // sie zusaetzlich im Inhalt stehen, steht der Titel hinterher doppelt da.
     heading?.remove();
     if ("title" in block && heading) block.title = heading.textContent.trim();
+    // Kein eigener Titel gefunden -> pruefen, ob stattdessen das fest
+    // verdrahtete Export-Label als <strong> voransteht (siehe FIXED_BOX_LABELS).
+    if (!heading) {
+      const label   = FIXED_BOX_LABELS[blockType];
+      const firstEl = clone.firstElementChild;
+      if (label && firstEl?.tagName.toLowerCase() === "strong" &&
+          normalizeTitleForCompare(firstEl.textContent) === label) {
+        firstEl.remove();
+      }
+    }
     // Kein blosses "p" mehr als Inhalt: das warf bei mehreren Absaetzen
     // alles ausser dem ersten weg.
     const inner = clone.querySelector(".content, .text");
@@ -1066,6 +1136,49 @@ function collectAtmBlocks(el, ctx) {
       block.options  = options.length > 0 ? options : ["", "", "", ""];
       block.correct  = correct >= 0 ? correct : 0;
       return [block];
+    }
+    // Zweites, eigenstaendiges MC-Format (typisch fuer Abschlusstests): keine
+    // .atm-mc-Huelle, die vier Antworten liegen als direkte <label>-Kinder vor,
+    // und die richtige steht als data-loesung="<Index>" auf dem Container
+    // selbst (so wertet es auch das eigene <script> der Quelle aus:
+    // "labels[loesung].className = ist-richtig" - ein Index in die Label-
+    // Liste, kein Abgleich gegen den value des jeweiligen Radio-Inputs).
+    // Bugfund: ohne diesen Zweig wurde nur die Fragezeile uebernommen - alle
+    // vier Antworten UND die Loesung gingen kommentarlos verloren, aus einer
+    // kompletten, bestehbaren Pruefung wurden funktionslose Textzeilen.
+    if (el.hasAttribute("data-loesung")) {
+      const labels = [...el.querySelectorAll(":scope > label")];
+      if (labels.length >= 2) {
+        const block = createBlock(BLOCK_TYPES.QUIZ);
+        block.question = question;
+        block.options  = labels.map(l => l.textContent.trim());
+        const idx = parseInt(el.getAttribute("data-loesung"), 10);
+        block.correct  = (Number.isInteger(idx) && idx >= 0 && idx < labels.length) ? idx : 0;
+        return [block];
+        // ".erklaerung" (Antwort-Begruendung) bewusst nicht uebernommen:
+        // ScriptBase hat noch kein Feld fuer Feedback nach der Antwort
+        // (Arbeitsplan Schritt 14, noch offen) - roh als sichtbaren Text
+        // anzuhaengen wuerde die Antwort direkt unter der Frage verraten.
+      }
+    }
+    // "Mitdenkfrage" ohne Multiple-Choice, aber mit aufklappbarer Loesung
+    // (<details class="atm-loesung">...</details>) - Bugfund: bisher wurde
+    // NUR die Fragezeile uebernommen, die komplette Loesung ging kommentarlos
+    // verloren (kein anderes Feld haette sie aufgefangen, und anders als bei
+    // einem fehlenden Bild/Video gab es dafuer nicht einmal einen Hinweis im
+    // Import-Bericht). Inhaltlich am naechsten an ScriptBases eigenem
+    // AUFGABE-Block (Text + aufklappbare Loesung) - erhaelt damit auch das
+    // "erst selbst nachdenken, dann aufdecken" statt beides sofort sichtbar
+    // untereinanderzuwerfen.
+    const details = el.querySelector("details");
+    if (details) {
+      const solution = details.innerHTML.trim();
+      if (question || stripTags(solution)) {
+        const block = createBlock(BLOCK_TYPES.AUFGABE);
+        block.content  = question;
+        block.solution = solution;
+        return [block];
+      }
     }
     if (question) {
       const block = createBlock(BLOCK_TYPES.TEXT);
@@ -1542,6 +1655,12 @@ const CHROME_CLASSES = new Set([
   "progress-label", "score-float", "ue-overview", "ue-list", "ue-check",
   "ue-num", "q-feedback", "placeholder", "chevron", "quiz-badge",
   "match-result", "match-select", "breadcrumb", "toc", "skip-link",
+  // Bugfund: Kopf-/Fussnavigation eines verbreiteten Vorlagen-Stils
+  // ("scorm-nav" mit Vor-/Zurueck-Links und Kapitel-X-von-Y-Fortschritt) -
+  // ohne diese Klassen landeten die rohen Navigationslinks samt Fortschritts-
+  // anzeige als normale Text-/Listen-Bloecke IN JEDEM KAPITEL im Kurs, obwohl
+  // der Player seine eigene Navigation und seinen eigenen Fortschritt erzeugt.
+  "scorm-nav", "nav-btn", "nav-progress", "nav-balken",
   // Seitenchrome aus ScriptBases eigenem Export (exporter/page-chrome.js).
   // Diese Elemente werden beim Export neu erzeugt und dürfen beim
   // Wiedereinlesen nicht als Kursinhalt auftauchen.

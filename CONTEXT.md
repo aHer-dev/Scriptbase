@@ -1576,6 +1576,98 @@ ist damit nur logisch, nicht im echten Browser nachgestellt - beim nächsten
 Lauf mit Playwright nachholen (Checkliste: Zeile löschen, danach Fokus
 prüfen).
 
+### Importer-Bugs an einer realen Fremddatei gefunden und behoben (2026-09-11)
+
+Anlass: Nutzer meldete bei einem bereits importierten Kurs doppelte
+Kapitelüberschriften und doppelte Box-Labels ("Zur Reflexion" zweimal). Beide
+Bugs im Code bestätigt (siehe unten), zusätzlich anhand einer neuen, echten
+Testdatei (`Dateien/beugesehnen_SCORM.zip`, 11 Kapitel, KI-generierter
+Ergotherapie-Kurs) tatsächlich end-to-end importiert und geprüft - **nicht
+nur gelesen**: `importer/importer.js` hatte bis dahin keine einzige Testdatei
+und keinen bekannten Weg, es ohne echten Browser laufen zu lassen. Dafür
+`tests/helpers/importer-env.js` neu gebaut (jsdom + echtes JSZip + echtes
+DOMPurify + echtes `fake-indexeddb`, treibt `importZipFile()` vollständig
+inklusive der Vorschau-Bestätigung durch) - liegt jetzt als wiederverwendbare
+Testinfrastruktur vor, nicht nur als Wegwerfskript.
+
+**Gefundene und behobene Bugs (alle in `importer/importer.js`):**
+- **Doppelte Kapitelüberschrift:** Bei mehrseitigen Paketen kommt der
+  Kapiteltitel aus dem Manifest/`<title>`/Dateinamen, während die Seite
+  selbst fast immer zusätzlich eine eigene `<h1>` mit demselben Text trägt
+  (der Mehrseiten-Import entfernte sie anders als der bereits bestehende
+  Einzelseiten-Zerleger `htmlToChapters()` nicht). `htmlToBlocks()` bekommt
+  jetzt den bereits feststehenden Titel als Parameter und entfernt die erste
+  `h1-h3`, wenn ihr Text TEXTGLEICH dem Titel entspricht - eine eigenständige
+  Überschrift mit anderem Wortlaut bleibt unangetastet.
+- **Doppeltes Box-Label bei Reimport eigener Exporte:** `merke`/`tipp`/
+  `reflexion`/`lernziele`/`aufgabe`/`eselsbrücke`/`klinik`/`info` ohne eigenen
+  Titel bekommen beim Export ein festes `<strong>Label</strong>` vorangestellt
+  (siehe `exporter/block-to-html.js`) - beim Wiedereinlesen erkannte der
+  Importer nur `h3/h4/h5` als Titelzeile, das `<strong>`-Label blieb im
+  content stehen und erschien beim nächsten Export ein zweites Mal. Neue
+  `FIXED_BOX_LABELS`-Tabelle erkennt das Label (nur wenn es das GESAMTE erste
+  Element ist, exakter Text) und entfernt es.
+- **Navigationsleiste als Kursinhalt (neu gefunden, nicht vom Nutzer
+  gemeldet):** Ein verbreiteter Vorlagen-Stil nutzt `scorm-nav`/`nav-btn`/
+  `nav-progress`/`nav-balken` als Klassennamen für die Vor-/Zurück-Leiste samt
+  Fortschrittsbalken - keine dieser Klassen stand in `CHROME_CLASSES` (dort
+  nur `nav-bar`/`navbar`/... aus einer anderen Vorlage). Die komplette
+  Navigation landete dadurch in JEDEM Kapitel als sichtbarer Text/Link.
+- **`<button>` in `<p>` hinterließ nackten Text (neu gefunden):** Der
+  `<p>`-Zweig übernahm bisher blind `el.innerHTML` ohne Chrome-Filterung -
+  anders als der generische Container-Walk. Zwei "Auswerten"/"Noch
+  einmal"-Buttons eines Selbsttests (gültiger Fließtext-Inhalt eines `<p>`)
+  wurden von DOMPurify später nur der Tags beraubt, ihr Text blieb als
+  Kursinhalt übrig. `<p>` filtert Chrome-Nachfahren jetzt genauso wie der
+  Container-Walk.
+- **Kompletter Abschlusstest ohne jede Antwortoption (schwerwiegendster Fund,
+  neu entdeckt):** Ein zweites MC-Format (typisch für Abschlusstests) ohne
+  `.atm-mc`-Hülle - vier `<label>` direkt als Kinder, richtige Antwort als
+  `data-loesung="<Index>"` auf dem Fragen-Container selbst (so wertet es auch
+  das eigene `<script>` der Quelle aus). Der bestehende `atm("frage")`-Zweig
+  griff zwar (Substring-Treffer), erkannte aber weder das Format noch die
+  vier Antworten und nahm nur die Fragezeile als Text - **alle zwölf Fragen
+  des Abschlusstests der Testdatei landeten ohne jede Antwortoption im Kurs,
+  aus einer bestehbaren Prüfung wurden zwölf funktionslose Textzeilen**. Neuer
+  Zweig erkennt `data-loesung` und baut daraus einen echten QUIZ-Block; gegen
+  die Testdatei stichprobenartig geprüft (`data-loesung="0"` und `="3"` exakt
+  gegen den sichtbaren Optionstext verglichen, nicht nur strukturell).
+- **"Mitdenkfrage" mit aufklappbarer Lösung ging komplett verloren (neu
+  gefunden):** `<div class="atm-frage"><p>Frage</p><details
+  class="atm-loesung">Lösung</details></div>` ohne `.atm-mc` nahm bisher NUR
+  die Fragezeile, die komplette Lösung verschwand kommentarlos (kein Feld
+  hätte sie aufgefangen, anders als bei fehlenden Bildern gab es dafür nicht
+  einmal einen Bericht-Eintrag). Wird jetzt als AUFGABE-Block mit `content`
+  (Frage) und `solution` (Lösung, weiterhin einklappbar) übernommen - erhält
+  damit auch das "erst selbst nachdenken" der Quelle, statt beides sofort
+  sichtbar untereinanderzuwerfen.
+
+**Bewusst nicht übernommen:** Die `.erklaerung`-Begründung des neuen
+Abschlusstest-Formats wird verworfen, nicht als Text angehängt - ScriptBase
+hat noch kein Feld für erklärendes Feedback nach der Antwort (Arbeitsplan
+Schritt 14, weiterhin offen); sie roh anzuhängen würde die Antwort direkt
+unter der Frage verraten. Mehrere neue, im Nutzer-Feedback nicht erwähnte
+Layout-Muster der Testdatei (`atm-zeit` Zeitverlauf/Heilungsphasen,
+`atm-karte`/`atm-karten` Kartenraster, `atm-praxis`, `atm-akte`,
+`atm-karteikarte`, `atm-auftrag`, `atm-ergebnis`) haben keine eigene
+Erkennung - sie fallen auf den bestehenden generischen Fallback zurück (Text
+bleibt vollständig erhalten, aber ohne die visuelle Struktur/Hervorhebung des
+Originals). Keine Bugs, aber "nicht optimal dargestellt" - passende
+Erweiterung wäre Schritt 13 (Layout-Vorlagen ausbauen).
+
+**Prüfung:** Neue Testdatei `tests/importer-html-import.test.js` (8 Tests,
+inklusive Gegenproben für "Überschrift mit anderem Wortlaut bleibt" und
+"echter Satzanfang mit fett gedrucktem Wort bleibt"), neue
+Testinfrastruktur `tests/helpers/importer-env.js`. `npm test`: 190 → **198**.
+Zusätzlich end-to-end gegen die reale `beugesehnen_SCORM.zip` verifiziert
+(11 Kapitel, 411 Blöcke): 0 verbliebene Duplikate-Befunde einer eigens
+gebauten automatischen Prüfung, 0 Exportfehler über alle 411 Blöcke einzeln
+durch `blockToHTML()` gejagt, alle 12 Abschlusstest-Fragen mit vier echten
+Optionen und stichprobenartig gegen die Quelldatei verifizierter richtiger
+Antwort. **Keine Browserprüfung** (Playwright hier nicht installiert) - die
+Vorschau-Bestätigung läuft über einen echten Klick auf `.confirm-ok` im
+jsdom-DOM, nicht über eine sichtbare gerenderte Seite.
+
 ### Testgrundlage / spätere Moodle-Abnahme
 
 - **Verbindliches Testziel:** jeweils aktuellste stabile Moodle-Version;
