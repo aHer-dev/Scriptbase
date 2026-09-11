@@ -1736,6 +1736,54 @@ alle drei Karteikarten und alle drei Zeitverlauf-Phasen inhaltlich geprüft.
 Vorschau-Bestätigung läuft über einen echten Klick auf `.confirm-ok` im
 jsdom-DOM, nicht über eine sichtbare gerenderte Seite.
 
+### Export gegen Quelldatei gegengeprüft (2026-09-11)
+
+Erstmals wurde ein fertiges ScriptBase-Paket direkt gegen seine Quelldatei
+gehalten: `Dateien/beugesehnen_SCORM.zip` (11 Seiten, Fremdmaterial) gegen den
+daraus erzeugten Export `beugesehnenverletzungen_der_hand.zip`. Verglichen
+wurden Struktur, Blockzahlen und — entscheidend — jede einzelne Textstelle der
+Quelle gegen den Volltext des Exports.
+
+**Vollständig übernommen:** 11 Kapitel in Manifest-Reihenfolge, 40 Fragen mit
+132 Antwortoptionen (einschließlich des 12-Fragen-Abschlusstests), 6 Tabellen,
+32 Listen, alle Merke-/Klinik-/Lernziel-/Eselsbrücken-/Muskelboxen.
+
+**Ein schwerer Fehler gefunden und behoben (Commit `970334d`):** Der
+SCORM-Export enthielt **kein einziges `<img>`**, obwohl alle 9 Bilddateien
+(4,1 MB) im ZIP lagen. `sanitizeUrl()` ließ relative Pfade nur mit `./`- oder
+`../`-Vorsatz durch; `extractCourseAssetsForExport()` schreibt Bildquellen aber
+als `assets/<id>.jpg` ohne Vorsatz, seit das Paket in Schritt 07 flach neben
+`index.html` gelegt wurde. `renderImage()` bekam `""` zurück und gab gar nichts
+aus — samt `figcaption` und der darin stehenden Quellenangabe. In Moodle hätte
+der Kurs null Abbildungen bei voller Dateigröße gezeigt. Der mehrseitige
+Web-Export war nie betroffen (`../assets/` passte auf den bestehenden Zweig),
+weshalb das über vier Lieferstände hinweg unbemerkt blieb.
+
+**Lehre für künftige Prüfungen:** Ein Export lässt sich nicht daran messen, ob
+er fehlerfrei durchläuft. Der Fehler war weder ein Absturz noch eine Warnung —
+`sanitizeUrl()` tat genau das, was dasteht, und verwarf still. Erst der
+Abgleich „Was ist im Paket, was davon wird referenziert?" machte ihn sichtbar.
+Vor jeder Moodle-Abnahme gehört dieser Abgleich wiederholt.
+
+**Verbliebener Verlust — eine einzige Ursache:** Von 884 geprüften Textstellen
+kommen 94 nicht an, alle mangels Feedback-Feld (84 Antwort-Erklärungen aus
+`.atm-feedback`, 10 aus `.erklaerung` des Abschlusstests). Daraufhin als
+**Schritt 14a** im Arbeitsplan konkretisiert und vor Schritt 13 gezogen.
+Fehlalarme des Vergleichs, die keine sind: 11 Kapitel-Wegmarken und die
+„Auswerten"-Knöpfe werden absichtlich verworfen; die 9 Klinik-Titel wurden nur
+wegen der Strichnormalisierung (`–` → `—`) als fehlend gemeldet.
+
+### Import-Vorschau bündelt Befunde (2026-09-11, Commit `0ccbf30`)
+
+Die Vorschau listete jedes Vorkommen einzeln — bei `beugesehnen_SCORM.zip` 45
+fast identische Zeilen, weil jede der 11 Seiten dieselbe Navigation und
+Wegmarke mitbringt. Gleichlautende Befunde werden jetzt nach Schweregrad und
+Wortlaut gebündelt (Anzahl und Kapitelzahl als Zusatz, vollständige
+Kapitelliste als Tooltip), und `info`-Befunde — also das, was der Importer
+bewusst und richtig weglässt — stecken in einem zugeklappten Bereich. Dieselbe
+Datei zeigt dadurch noch **eine** Warnung statt 45 Zeilen. Der Auslöser war
+kein Parser-Fehler, sondern dass echte Warnungen im Rauschen untergingen.
+
 ### Testgrundlage / spätere Moodle-Abnahme
 
 - **Verbindliches Testziel:** jeweils aktuellste stabile Moodle-Version;
