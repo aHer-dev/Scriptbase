@@ -551,18 +551,67 @@ function normalizeTitleForCompare(s) {
   return (s || "").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+// Wegmarke wie "Anatomie: Hüfte und Knie · Kapitel 3 von 11" - in vielen
+// Vorlagen eine kleine graue Zeile ueber der Kapitelueberschrift. Der Player
+// erzeugt Kurstitel UND Kapitelposition selbst (siehe player/renderer.js und
+// die Kapitel-Kopfzeile im Export), die Zeile stuende danach also doppelt da.
+// Schlimmer: nach einem Import stimmt ihre Nummer nicht mehr zwangslaeufig
+// mit der tatsaechlichen Kapitelposition ueberein (real beobachtet: "Kapitel 0"
+// und "Kapitel 2" auf der dritten Seite von anatomie_huefte_und_knie.zip).
+// Bewusst eng gefasst: NUR wenn der gesamte Absatz aus "<kurzer Text>
+// <Trennzeichen> Kapitel <Zahl>[ von <Zahl>]" besteht.
+const CHAPTER_BREADCRUMB = /^.{1,80}[·•|]\s*kapitel\s+\d+(\s+von\s+\d+)?\.?$/i;
+
 /**
- * Entfernt die erste Überschrift (h1-h3) aus root, wenn ihr Text exakt dem
- * bereits feststehenden Kapiteltitel entspricht - siehe htmlToBlocks().
+ * Baut einen TEXT-Block - oder gibt null zurück, wenn der Inhalt nur eine
+ * Kapitel-Wegmarke ist (siehe CHAPTER_BREADCRUMB). Der Befund landet im
+ * Import-Bericht, verschwindet also nicht stillschweigend.
+ * @param {string} html
+ * @param {object} ctx
+ * @returns {object|null}
+ */
+function textBlockOrSkip(html, ctx) {
+  if (CHAPTER_BREADCRUMB.test(normalizeTitleForCompare(stripTags(html)))) {
+    noteSkipped(ctx?.report, "Kapitel-Wegmarke");
+    return null;
+  }
+  const block = createBlock(BLOCK_TYPES.TEXT);
+  block.content = html;
+  return block;
+}
+
+/**
+ * Entfernt die erste ECHTE Überschrift (h1-h3) aus root, wenn ihr Text exakt
+ * dem bereits feststehenden Kapiteltitel entspricht - siehe htmlToBlocks().
+ *
+ * Bugfund: die erste Überschrift im Dokument ist bei einem von ScriptBase
+ * selbst exportierten Paket die Chrome-Zeile `<h2 class="cf-chapter-title">`
+ * (bzw. das `<h2 class="cf-toc-title">Ablauf` der Ablauf-Navigation). Ein
+ * blosses querySelector("h1, h2, h3") traf also die Chrome-Ueberschrift,
+ * entfernte die (die ohnehin herausgefiltert wird) und liess die echte,
+ * doppelte `<h1>` weiter unten stehen. Chrome-Ueberschriften - auch solche
+ * INNERHALB eines Chrome-Containers wie der TOC-<nav> - werden deshalb
+ * uebersprungen.
  * @param {Element} root
  * @param {string|null} expectedTitle
  */
 function stripRedundantPageHeading(root, expectedTitle) {
   if (!expectedTitle) return;
-  const heading = root.querySelector("h1, h2, h3");
-  if (heading && normalizeTitleForCompare(heading.textContent) === normalizeTitleForCompare(expectedTitle)) {
-    heading.remove();
+  const wanted = normalizeTitleForCompare(expectedTitle);
+  for (const heading of root.querySelectorAll("h1, h2, h3")) {
+    if (isChromeSelfOrAncestor(heading, root)) continue;
+    if (normalizeTitleForCompare(heading.textContent) === wanted) heading.remove();
+    return; // nur die erste echte Ueberschrift kann das Titel-Duplikat sein
   }
+}
+
+/** true, wenn das Element selbst oder ein Vorfahre (bis root) Chrome ist. */
+function isChromeSelfOrAncestor(el, root) {
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    if (isChrome(node, node.tagName.toLowerCase())) return true;
+    if (node === root) break;
+  }
+  return false;
 }
 
 /**
@@ -691,9 +740,8 @@ function collectChildBlocks(el, ctx) {
     run = [];
     lastWasElement = false;
     if (!html || !stripTags(html)) return;
-    const block = createBlock(BLOCK_TYPES.TEXT);
-    block.content = html;
-    out.push(block);
+    const block = textBlockOrSkip(html, ctx);
+    if (block) out.push(block);
   };
 
   for (const node of el.childNodes) {
@@ -773,9 +821,8 @@ function collectBlocks(el, ctx) {
     });
     const html = clone.innerHTML.trim();
     if (!stripTags(html)) return [];
-    const block = createBlock(BLOCK_TYPES.TEXT);
-    block.content = html;
-    return [block];
+    const block = textBlockOrSkip(html, ctx);
+    return block ? [block] : [];
   }
 
   // ── Listen ─────────────────────────────────────────────────────
@@ -886,9 +933,8 @@ function collectBlocks(el, ctx) {
   // ── Unbekanntes Block-Element: Inhalt trotzdem retten ──────────
   const inner = el.innerHTML.trim();
   if (stripTags(inner)) {
-    const block = createBlock(BLOCK_TYPES.TEXT);
-    block.content = inner;
-    return [block];
+    const block = textBlockOrSkip(inner, ctx);
+    return block ? [block] : [];
   }
   noteSkipped(ctx.report, describeEl(el, tag));
   return [];
@@ -1154,15 +1200,18 @@ function collectAtmBlocks(el, ctx) {
     // sie zusaetzlich im Inhalt stehen, steht der Titel hinterher doppelt da.
     heading?.remove();
     if ("title" in block && heading) block.title = heading.textContent.trim();
-    // Kein eigener Titel gefunden -> pruefen, ob stattdessen das fest
-    // verdrahtete Export-Label als <strong> voransteht (siehe FIXED_BOX_LABELS).
-    if (!heading) {
-      const label   = FIXED_BOX_LABELS[blockType];
-      const firstEl = clone.firstElementChild;
-      if (label && firstEl?.tagName.toLowerCase() === "strong" &&
-          normalizeTitleForCompare(firstEl.textContent) === label) {
-        firstEl.remove();
-      }
+    // Zusaetzlich pruefen, ob das fest verdrahtete Export-Label als <strong>
+    // voransteht (siehe FIXED_BOX_LABELS). Bewusst UNABHAENGIG davon, ob oben
+    // schon eine Ueberschrift gefunden wurde: nach einem doppelten
+    // Export/Import-Durchlauf stehen beide Artefakte nebeneinander
+    // ("<strong>Lernziele dieses Kapitels</strong><h3>Lernziele dieses
+    // Kapitels</h3>..." - real so in Dateien/anatomie_huefte_und_knie.zip).
+    // Eine Kopplung an "kein heading gefunden" liess genau diesen Fall durch.
+    const label   = FIXED_BOX_LABELS[blockType];
+    const firstEl = clone.firstElementChild;
+    if (label && firstEl?.tagName.toLowerCase() === "strong" &&
+        normalizeTitleForCompare(firstEl.textContent) === label) {
+      firstEl.remove();
     }
     // Kein blosses "p" mehr als Inhalt: das warf bei mehreren Absaetzen
     // alles ausser dem ersten weg.

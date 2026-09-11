@@ -1679,10 +1679,53 @@ und zwei neue Tests dafür ergänzt (siehe unten) - Lehre: ein neuer
 Codepfad ohne Test bleibt auch bei sonst hoher Testabdeckung unentdeckt,
 solange kein Test ihn tatsächlich durchläuft.
 
-**Prüfung:** `tests/importer-html-import.test.js` von 8 auf **10 Tests**
+**Gegenprobe über ALLE realen Testdateien (auf Nachfrage "prüfe nochmal
+gegen") - drei weitere Bugs gefunden:** Bis hierhin war nur gegen die neue
+`beugesehnen_SCORM.zip` geprüft worden. Ein Durchlauf über alle fünf Dateien
+in `Dateien/` (1268 Blöcke) mit automatischer Prüfung auf Titel-Dubletten,
+Label-Dubletten, Bedienelement-Text, leere Quizze, rohe Struktur-Tags und
+Exportfehler meldete **32 Befunde** - davon 23 echte, neue Bugs:
+- **Label-Entfernung war an "keine Überschrift gefunden" gekoppelt** (11×):
+  Nach einem DOPPELTEN Export/Import-Durchlauf stehen beide Artefakte
+  nebeneinander (`<strong>Lernziele dieses Kapitels</strong><h3>Lernziele
+  dieses Kapitels</h3>` - real so in `anatomie_huefte_und_knie.zip`). Weil
+  eine Überschrift gefunden wurde, übersprang der Fix die Label-Prüfung
+  komplett. Beide Prüfungen laufen jetzt unabhängig voneinander.
+- **Chrome-Überschrift verdeckte die echte Dublette** (1×): Die erste
+  Überschrift im Dokument ist bei einem ScriptBase-Eigenexport die
+  Chrome-Zeile `<h2 class="cf-chapter-title">` (oder das `<h2>Ablauf` der
+  TOC-`<nav>`). `querySelector("h1, h2, h3")` traf also die Chrome-Zeile,
+  entfernte die (die ohnehin herausfliegt) und ließ die echte, doppelte
+  `<h1>` dahinter stehen. Chrome-Überschriften inklusive solcher in einem
+  Chrome-Container werden jetzt übersprungen.
+- **Kapitel-Wegmarke in jedem Kapitel** (11×): Die kleine graue Zeile
+  "Beugesehnenverletzungen der Hand · Kapitel 3 von 11" über der
+  Kapitelüberschrift blieb als Inhaltsblock stehen, obwohl der Player
+  Kurstitel UND Kapitelposition selbst erzeugt. Schlimmer: nach einem Import
+  stimmt ihre Nummer nicht mehr zwangsläufig ("Kapitel 0" und "Kapitel 2" auf
+  der dritten Seite von `anatomie_huefte_und_knie.zip`). Wird jetzt über ein
+  bewusst eng gefasstes Muster (gesamter Absatz = kurzer Text + Trennzeichen
+  + "Kapitel N[ von M]") verworfen und im Import-Bericht vermerkt.
+
+Verbleibende 9 Befunde sind **kein Importfehler**, sondern der in Schritt 12
+bereits dokumentierte Inhaltsmangel der Quelldatei: `anatomie_huefte_und_knie.zip`
+enthält 9 MC-Fragen mit Fragetext, aber vier buchstäblich leeren
+Antwort-Buttons (`<button class="sb-opt" data-i="0"></button>`) - gegen die
+Rohdatei nachgeprüft; die Export-Validierung blockiert sie zu Recht.
+
+Nebenbefund in der eigenen Testumgebung: `svgToDataUri()` scheiterte unter
+Node an fehlendem `XMLSerializer` (im Browser vorhanden) - Inline-SVGs wären
+im Test lautlos verloren gegangen. In `tests/helpers/importer-env.js` ergänzt;
+die HNO-Datei bringt seitdem ihr Inline-SVG korrekt als Bild mit.
+
+**Prüfung:** `tests/importer-html-import.test.js` von 8 auf **14 Tests**
 erweitert (neu: Zeitverlauf-Zusammenfassung, Karteikarte-als-Aufgabe inkl.
-Prüfung, dass Frage+Antwort in GENAU einem Block bleiben). `npm test`:
-190 → 198 → **200**. Zusätzlich beide Male end-to-end gegen die reale
+Prüfung, dass Frage+Antwort in GENAU einem Block bleiben; Chrome-Überschrift
+verdeckt Dublette; Label+Überschrift gleichzeitig; Kapitel-Wegmarke inkl.
+Gegenprobe, dass ein Fließtext mit derselben Zeichenfolge bleibt). `npm test`:
+190 → 198 → 200 → **204**. Abschließender Lauf über alle fünf Realdateien:
+**0 Befunde außer den 9 bekannt leeren Quellfragen** (1233 Blöcke). Zusätzlich
+beide Male end-to-end gegen die reale
 `beugesehnen_SCORM.zip` verifiziert (zuletzt 391 Blöcke nach dem
 Zusammenfassen, vorher 411): 0 verbliebene Duplikate-Befunde einer eigens
 gebauten automatischen Prüfung, 0 Exportfehler über alle Blöcke einzeln durch

@@ -38,6 +38,10 @@ export async function setupImporterTestEnv() {
   globalThis.window     = dom.window;
   globalThis.document   = dom.window.document;
   globalThis.DOMParser  = dom.window.DOMParser;
+  // importer.js#svgToDataUri() serialisiert Inline-SVGs - ohne diesen Global
+  // scheitert der Zweig unter Node und Inline-Grafiken gingen im Test
+  // verloren, obwohl sie im Browser korrekt uebernommen werden.
+  globalThis.XMLSerializer = dom.window.XMLSerializer;
   // jsdom implementiert CSS.escape (genutzt in importer.js fuer Feedback-IDs);
   // ein einfacher Ersatz reicht als Sicherheitsnetz, falls eine jsdom-Version
   // es doch einmal nicht mitbringt.

@@ -204,6 +204,76 @@ test("Bugfund: <details class=\"atm-karteikarte\"> (Frage/Antwort-Karte) wird zu
   assert.strictEqual(course.chapters[0].blocks.length, 1, "Frage und Antwort muessen in EINEM Block zusammenbleiben");
 });
 
+test("Bugfund: die Chrome-Ueberschrift verdeckt nicht mehr die echte doppelte Ueberschrift dahinter", async () => {
+  // So sieht eine von ScriptBase selbst exportierte Seite aus: zuerst die
+  // Chrome-Zeile <h2 class="cf-chapter-title">, danach - als Altlast eines
+  // frueheren Imports - nochmal dieselbe Ueberschrift als echter Inhalt.
+  // Ein blosses querySelector("h1,h2,h3") traf die Chrome-Zeile und liess
+  // die echte Dublette stehen.
+  const zip = await buildTestZip([
+    {
+      title: "Willkommen im Modul",
+      body: '<h2 class="cf-chapter-title">Willkommen im Modul</h2><h1>Willkommen im Modul</h1><p>Inhalt A</p>',
+    },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const headings = course.chapters[0].blocks.filter(b => b.type === "heading");
+  assert.deepStrictEqual(headings, [], "die echte Titel-Dublette hinter der Chrome-Zeile haette wegfallen muessen");
+  assert.ok(course.chapters[0].blocks.some(b => b.content?.includes("Inhalt A")));
+});
+
+test("Bugfund: Export-Label wird auch dann entfernt, wenn zusaetzlich eine Ueberschrift in der Box steht", async () => {
+  // Doppelter Export/Import-Durchlauf: <strong>-Label UND <h3> stehen
+  // nebeneinander (real so in Dateien/anatomie_huefte_und_knie.zip). Die
+  // Label-Pruefung war faelschlich an "keine Ueberschrift gefunden" gekoppelt.
+  const box = '<div class="atm-lernziele"><strong>Lernziele dieses Kapitels</strong>'
+    + "<h3>Lernziele dieses Kapitels</h3><ul><li>Erstes Lernziel</li></ul></div>";
+  const zip = await buildTestZip([
+    { title: "Kapitel A", body: box },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const lernziele = course.chapters[0].blocks.find(b => b.type === "lernziele");
+  assert.ok(lernziele);
+  assert.ok(!/Lernziele dieses Kapitels/i.test(lernziele.content),
+    `weder Label noch Ueberschrift duerfen im Inhalt bleiben: ${lernziele.content}`);
+  assert.ok(lernziele.content.includes("Erstes Lernziel"));
+});
+
+test("Bugfund: Kapitel-Wegmarke (\"Kurs · Kapitel 3 von 11\") landet nicht als Inhalt im Kurs", async () => {
+  const zip = await buildTestZip([
+    {
+      title: "Die Beugesehnen",
+      body: '<p style="color:#888">Beugesehnenverletzungen der Hand · Kapitel 3 von 11</p><p>Echter Inhalt</p>',
+    },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const flat = JSON.stringify(course.chapters[0].blocks);
+  assert.ok(!flat.includes("Kapitel 3 von 11"),
+    "der Player erzeugt Kurstitel und Kapitelposition selbst - die Wegmarke waere doppelt");
+  assert.ok(flat.includes("Echter Inhalt"));
+});
+
+test("Gegenprobe: ein Fliesstext, der zufaellig ein Kapitel nennt, bleibt erhalten", async () => {
+  const zip = await buildTestZip([
+    {
+      title: "Kapitel A",
+      body: "<p>Die Grundlagen dazu stehen · Kapitel 3 von 11 · und werden dort ausfuehrlich erklaert.</p>",
+    },
+    { title: "Kapitel B", body: "<p>Inhalt B</p>" },
+  ]);
+  const course = await importAndConfirm(zip);
+
+  const flat = JSON.stringify(course.chapters[0].blocks);
+  assert.ok(flat.includes("ausfuehrlich erklaert"),
+    "nur ein Absatz, der AUSSCHLIESSLICH aus der Wegmarke besteht, darf entfallen");
+});
+
 test("Gegenprobe: eine echte inhaltliche <strong>Merke</strong>-Passage (kein Export-Label) bleibt erhalten", async () => {
   // Nur ein Label ALS EINZIGES ERSTES ELEMENT wird entfernt - Fliesstext,
   // der zufaellig mit einem fett gedruckten "Merke" beginnt, aber danach im
