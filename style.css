@@ -1742,6 +1742,44 @@ input[type="range"].layout-range::-moz-range-thumb {
 /* Begruendung zur ganzen Frage: gleiche Optik, aber nicht eingerueckt -
    sie gehoert nicht zu einer einzelnen Antwortzeile. */
 .atm-quiz > .quiz-fb { margin-left: 0; margin-top: 10px; }
+/* Tipps wirken VOR der Loesung, Rueckmeldungen erst danach - im Editor in
+   Bernstein statt grau, damit beides unterscheidbar bleibt. */
+.quiz-fb--hint > summary,
+.quiz-fb--opthint > summary,
+.quiz-fb--pairhint > summary,
+.quiz-fb--spothint > summary { color: #b45309; }
+.quiz-shuffle {
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 10px; font-size: 12.5px;
+  color: var(--ed-text-muted); cursor: pointer; user-select: none;
+}
+
+/* Wertung und Lernbereich einer Frage (Schritt 14c) - bearbeitet im Panel */
+.quiz-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.quiz-badge {
+  font-size: 11.5px; line-height: 1.6; padding: 0 8px; border-radius: 999px;
+  border: 1px solid var(--ed-glass-border); background: var(--ed-glass); color: var(--ed-text-muted);
+}
+.quiz-badge--practice { color: #1d4ed8; border-color: rgba(29,78,216,.35); }
+.quiz-badge--optional { border-style: dashed; }
+.quiz-badge--area     { color: #047857; border-color: rgba(4,120,87,.35); }
+
+/* Freischaltung eines Blocks (Schritt 14d) - Marke über dem Block */
+.block-unlock-badge {
+  display: inline-block; margin: 0 0 6px; padding: 0 10px;
+  font-size: 11.5px; line-height: 1.8; border-radius: 999px;
+  border: 1px dashed var(--ed-accent); color: var(--ed-text-muted); background: var(--ed-glass);
+}
+
+/* Lernrückmeldung (Schritt 14c) - im Editor nur Einleitung und Hinweis */
+.atm-auswertung {
+  border: 2px dashed var(--ed-quiz); border-radius: 8px; padding: 14px 18px;
+  margin-bottom: 10px; background: var(--ed-quiz-bg); color: var(--ed-text);
+  font-size: 14px; line-height: 1.65;
+}
+.atm-auswertung > strong:first-child { display: block; margin-bottom: 6px; color: var(--ed-quiz); }
+.auswertung-intro { min-height: 1.6em; outline: none; }
+.auswertung-note { margin: 8px 0 0; font-size: 12.5px; color: var(--ed-text-muted); }
 
 /* ── True / False ───────────────────────────────────────────── */
 .tf-buttons { display: flex; gap: 8px; margin-top: 10px; }
@@ -1842,7 +1880,7 @@ input[type="range"].layout-range::-moz-range-thumb {
 
 /* ── Zuordnung ───────────────────────────────────────────────── */
 .zuordnung-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.zuordnung-row { display: flex; align-items: center; gap: 8px; }
+.zuordnung-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .zuordnung-cell {
   flex: 1;
   border-bottom: 1px solid var(--ed-glass-border);

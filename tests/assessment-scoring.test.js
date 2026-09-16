@@ -302,3 +302,51 @@ test("Bugfund: eine Frage-ID '__proto__' gilt nicht faelschlich als verwaist", (
   assert.strictEqual(Number(api.data["cmi.core.score.raw"]), 100);
   assert.ok(api.data["cmi.suspend_data"].includes("__proto__:1"));
 });
+
+// ── Schritt 14c: Wertung je Frage und "richtig nach Tipp" ─────────────────
+
+test("Wertung: nur bewertete Fragen ergeben Punkte, Uebungen sind trotzdem Pflicht fuer bestanden", () => {
+  const runtimeCode = buildScormRuntime(
+    { completionTrigger: "on_quiz_pass", passingScore: 50 },
+    { totalQuestions: 2, questionIds: ["g1", "g2", "p1", "o1"], gradedIds: ["g1", "g2"], requiredIds: ["g1", "g2", "p1"] }
+  );
+  const api = makeMockAPI();
+  const { window } = runScormRuntime(runtimeCode, api);
+
+  window.SB.track("p1", "choice", "0", true);
+  window.SB.track("o1", "choice", "0", true);
+  assert.strictEqual(api.data["cmi.core.score.raw"], undefined, "Uebung und freiwillige Frage bringen keine Punkte");
+
+  window.SB.track("g1", "choice", "0", true);
+  window.SB.track("g2", "choice", "0", false);
+  assert.strictEqual(Number(api.data["cmi.core.score.raw"]), 50, "Nenner sind die zwei bewerteten Fragen, nicht alle vier");
+  assert.strictEqual(api.data["cmi.core.lesson_status"], "passed");
+});
+
+test("Wertung: fehlt die Uebung noch, wird trotz voller Punktzahl kein bestanden gemeldet", () => {
+  const runtimeCode = buildScormRuntime(
+    { completionTrigger: "on_quiz_pass", passingScore: 50 },
+    { totalQuestions: 1, questionIds: ["g1", "p1"], gradedIds: ["g1"], requiredIds: ["g1", "p1"] }
+  );
+  const api = makeMockAPI();
+  const { window } = runScormRuntime(runtimeCode, api);
+  window.SB.track("g1", "choice", "0", true);
+  assert.strictEqual(Number(api.data["cmi.core.score.raw"]), 100);
+  assert.notStrictEqual(api.data["cmi.core.lesson_status"], "passed");
+});
+
+test("Tipp: richtig nach einem Tipp wird als 2 gespeichert und beim Fortsetzen wiederhergestellt", () => {
+  const info = { totalQuestions: 2, questionIds: ["q1", "q2"], gradedIds: ["q1", "q2"], requiredIds: ["q1", "q2"] };
+  const first = makeMockAPI();
+  runScormRuntime(buildScormRuntime({}, info), first).window.SB.track("q1", "choice", "0", true, true);
+  assert.match(first.data["cmi.suspend_data"], /q1:2/);
+
+  const second = makeMockAPI();
+  second.data["cmi.core.entry"] = "resume";
+  second.data["cmi.suspend_data"] = first.data["cmi.suspend_data"];
+  const { window } = runScormRuntime(buildScormRuntime({}, info), second);
+  const restored = window.SB.getRestoredAnswers();
+  assert.strictEqual(restored.q1.correct, true);
+  assert.strictEqual(restored.q1.tip, true);
+  assert.strictEqual(Number(second.data["cmi.core.score.raw"]), 50, "richtig nach Tipp zaehlt voll");
+});

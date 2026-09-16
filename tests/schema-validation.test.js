@@ -132,3 +132,28 @@ test("isKnownVersion(): grenzwertig und unplausible Werte", () => {
   assert.strictEqual(isKnownVersion(null), false);
   assert.strictEqual(isKnownVersion(undefined), false);
 });
+
+test("validateCourse(): mehr Tipps als Antworten bzw. Zeilen werden abgelehnt", () => {
+  const course = blocks => ({ id: "c1", title: "X", chapters: [{ id: "c", title: "A", order: 0, blocks }] });
+  const quiz = validateCourse(course([
+    { id: "b1", type: "quiz", question: "?", options: ["a", "b"], correct: 0, optionHints: ["", "", "zu viel"] },
+  ]));
+  assert.strictEqual(quiz.valid, false);
+  assert.ok(quiz.errors.some(e => e.includes("optionHints")));
+
+  const match = validateCourse(course([
+    { id: "b2", type: "zuordnung", pairs: [{ left: "a", right: "b" }], pairHints: ["", "zu viel"] },
+  ]));
+  assert.strictEqual(match.valid, false);
+  assert.ok(match.errors.some(e => e.includes("pairHints")));
+});
+
+test("Gegenprobe: kuerzere Tipp-Listen sind gueltig (leere Enden werden weggekuerzt)", () => {
+  const result = validateCourse({
+    id: "c1", title: "X",
+    chapters: [{ id: "c", title: "A", order: 0, blocks: [
+      { id: "b1", type: "quiz", question: "?", options: ["a", "b", "c"], correct: 0, optionHints: ["", "Tipp"] },
+    ] }],
+  });
+  assert.strictEqual(result.valid, true);
+});

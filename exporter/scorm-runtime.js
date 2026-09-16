@@ -49,8 +49,9 @@ import { SCORM } from "../config.js";
  * der Editor kennt die konfigurierte Version, der Lerner-Browser nicht.
  *
  * @param {object} [cfg] Überschreibt einzelne Werte aus config.js
- * @param {{totalQuestions?: number}} [courseInfo] kursweite, zur Exportzeit
- *   feststehende Fakten - siehe player/assessment.js#collectQuestionIds()
+ * @param {{totalQuestions?: number, questionIds?: string[], gradedIds?: string[],
+ *          requiredIds?: string[]}} [courseInfo] kursweite, zur Exportzeit
+ *   feststehende Fakten - siehe player/assessment.js#assessmentRuntimeInfo()
  * @returns {string} Inhalt für shared/scorm.js
  */
 export function buildScormRuntime(cfg = {}, courseInfo = {}) {
@@ -68,6 +69,11 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   // ein - fehlt es (aeltere Aufrufer/Tests), bleibt das alte, ungefilterte
   // Verhalten erhalten.
   const questionIds = Array.isArray(courseInfo.questionIds) ? courseInfo.questionIds : null;
+  // Schritt 14c: Wertung je Frage. gradedIds zaehlen zur Punktzahl (dann ist
+  // totalQuestions ihre Anzahl), requiredIds muessen fuer den Abschluss
+  // bearbeitet sein. Fehlen beide, ist jede Frage bewertet und Pflicht.
+  const gradedIds   = Array.isArray(courseInfo.gradedIds) ? courseInfo.gradedIds : null;
+  const requiredIds = Array.isArray(courseInfo.requiredIds) ? courseInfo.requiredIds : null;
 
   const config = JSON.stringify({
     scoreTracking:     c.scoreTracking !== false,
@@ -77,6 +83,8 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
     bookmarking:       c.bookmarking !== false,
     totalQuestions:    totalQuestions,
     questionIds:       questionIds,
+    gradedIds:         gradedIds,
+    requiredIds:       requiredIds,
   });
 
   return `// ScriptBase SCORM Runtime
@@ -114,6 +122,20 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
   }
   function isKnownQuestionId(id) {
     return VALID_QUESTION_IDS === null || Object.prototype.hasOwnProperty.call(VALID_QUESTION_IDS, id);
+  }
+
+  // Schritt 14c (spiegelt player/assessment.js#collectAssessmentIds): ohne
+  // Liste gilt jede bekannte Frage als bewertet bzw. Pflicht.
+  function idSet(list) {
+    if (!list) return null;
+    var set = Object.create(null);
+    for (var i = 0; i < list.length; i++) set[list[i]] = true;
+    return set;
+  }
+  var GRADED_IDS   = idSet(CFG.gradedIds);
+  var REQUIRED_IDS = idSet(CFG.requiredIds);
+  function inSet(set, id) {
+    return set === null ? isKnownQuestionId(id) : Object.prototype.hasOwnProperty.call(set, id);
   }
 
   // ── API im Window-Tree suchen ────────────────────────────
@@ -190,17 +212,21 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
 
   function summarize() {
     var total = CFG.totalQuestions;
-    var answeredCount = 0, correctCount = 0;
+    var requiredTotal = CFG.requiredIds ? CFG.requiredIds.length : total;
+    var answeredCount = 0, correctCount = 0, requiredAnswered = 0;
     for (var id in answers) {
       if (!Object.prototype.hasOwnProperty.call(answers, id) || !answers[id].submitted) continue;
       if (!isKnownQuestionId(id)) continue; // verwaiste Antwort aus frueherem Export/Kursstand - siehe VALID_QUESTION_IDS
+      if (inSet(REQUIRED_IDS, id)) requiredAnswered++;
+      if (!inSet(GRADED_IDS, id)) continue; // Uebung oder freiwillig: keine Punkte
       answeredCount++;
       if (answers[id].correct) correctCount++;
     }
     var rawPercent = (total > 0 && answeredCount > 0) ? Math.round(correctCount / total * 100) : null;
-    var complete   = total > 0 && answeredCount === total;
+    // Abgeschlossen = alle Pflichtfragen abgegeben (bewertete UND Uebungen).
+    var complete   = requiredTotal > 0 && requiredAnswered === requiredTotal;
     var passed     = null;
-    if (CFG.passingScore !== null && complete) passed = (correctCount / total * 100) >= CFG.passingScore;
+    if (CFG.passingScore !== null && complete && total > 0) passed = (correctCount / total * 100) >= CFG.passingScore;
     return { rawPercent: rawPercent, complete: complete, passed: passed };
   }
 
@@ -289,7 +315,8 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
     var pairs = [];
     for (var id in answers) {
       if (Object.prototype.hasOwnProperty.call(answers, id) && answers[id].submitted) {
-        pairs.push(id + ":" + (answers[id].correct ? 1 : 0));
+        // 2 = richtig nach einem Tipp (Schritt 14c, spiegelt scorm/resume-codec.js)
+        pairs.push(id + ":" + (answers[id].correct ? (answers[id].tip ? 2 : 1) : 0));
       }
     }
     var prefix = "v1|" + (lastChapterId || "") + "|";
@@ -336,7 +363,8 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
       if (sep === -1) continue;
       var qid = pair.slice(0, sep);
       if (!isKnownQuestionId(qid)) continue; // Frage existiert im aktuellen Kurs nicht mehr
-      answers[qid] = { correct: pair.slice(sep + 1) === "1", submitted: true };
+      var value = pair.slice(sep + 1);
+      answers[qid] = { correct: value === "1" || value === "2", submitted: true, tip: value === "2" };
     }
   }
 
@@ -443,14 +471,15 @@ export function buildScormRuntime(cfg = {}, courseInfo = {}) {
     window.SB = {
       getBookmarkedChapterId: getBookmarkedChapterId,
       bookmarkChapter: bookmarkChapter,
-      // Fuer eine kuenftige visuelle Wiederherstellung bereits beantworteter
-      // Fragen (aktuell zeigt die Quiz-UI nach einem Reload wieder
-      // unbeantwortete Buttons, auch wenn die Bewertung intern korrekt
-      // fortgesetzt wird - siehe CONTEXT.md, Schritt 08, bekannte Einschraenkung).
+      // Abgegebene Antworten samt Wiederaufnahme: quiz-runtime.js sperrt diese
+      // Fragen beim Laden und zeigt ihre Loesung (Schritt 14c) - vorher
+      // erschienen sie nach einem Reload wieder offen.
       getRestoredAnswers: function () { return answers; },
-      track: function (id, type, response, correct) {
+      // tip: richtig erst nach einem Tipp - zaehlt voll, die Lernrueckmeldung
+      // unterscheidet es aber (Schritt 14c).
+      track: function (id, type, response, correct, tip) {
         if (browseMode) return; // Review/Browse: nur ansehen, nichts veraendern
-        answers[id] = { correct: !!correct, submitted: true };
+        answers[id] = { correct: !!correct, submitted: true, tip: !!(correct && tip) };
 
         var pre = "cmi.interactions." + n + ".";
         var wrote;

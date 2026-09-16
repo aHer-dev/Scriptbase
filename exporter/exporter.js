@@ -21,7 +21,7 @@ import { QUIZ_RUNTIME_JS } from "./quiz-runtime.js";
 import { PROGRESS_RUNTIME_JS } from "./progress-runtime.js";
 import { PLAYER_RUNTIME_JS } from "../player/player-runtime.js";
 import { renderChapterBody } from "../player/renderer.js";
-import { collectQuestionIds } from "../player/assessment.js";
+import { assessmentRuntimeInfo } from "../player/assessment.js";
 import {
   courseStats, chapterStats, renderHero, renderProgressBar,
   renderChapterList, renderChapterHead, renderScoreFloat, renderPageMeta,
@@ -70,12 +70,9 @@ async function runExport() {
 
   const files = { ...assetFiles };
   files["shared/style.css"]   = generateCSS(resolvedCourse);
-  // course.scorm darf einzelne Werte aus config.js überschreiben
-  const questionIds = collectQuestionIds(resolvedCourse);
-  files["shared/scorm.js"]    = buildScormRuntime(resolvedCourse.scorm, {
-    totalQuestions: questionIds.length,
-    questionIds,
-  });
+  // course.scorm darf einzelne Werte aus config.js überschreiben. Punktzahl
+  // und Abschluss richten sich nach der Wertung je Frage (Schritt 14c).
+  files["shared/scorm.js"]    = buildScormRuntime(resolvedCourse.scorm, assessmentRuntimeInfo(resolvedCourse));
   files["shared/quiz.js"]     = QUIZ_RUNTIME_JS;
   files["shared/progress.js"] = PROGRESS_RUNTIME_JS;
   files["shared/player.js"]   = PLAYER_RUNTIME_JS;
@@ -199,7 +196,7 @@ export function buildPlayerHTML(course) {
     const chStats = chapterStats(chapter);
     return `<article class="sb-chapter" data-chapter-id="${escapeHTML(chapter.id)}" data-index="${i}"${i > 0 ? " hidden" : ""}>
     ${renderChapterHead(chapter, i + 1, total, chStats)}
-    ${renderChapterBody(chapter)}
+    ${renderChapterBody(chapter, course)}
   </article>`;
   }).join("\n");
 
@@ -226,7 +223,7 @@ ${sections}
       <button class="cf-nav-btn" id="cf-next">${t('exporter.nav_next')}</button>
     </nav>
   </main>
-  ${showScore ? renderScoreFloat(stats.questions) : ""}
+  ${showScore ? renderScoreFloat(stats.graded) : ""}
   <script src="shared/scorm.js"></script>
   <script src="shared/quiz.js"></script>
   <script src="shared/progress.js"></script>
@@ -253,11 +250,7 @@ ${sections}
  */
 export function buildPlayerHTMLForPreview(course) {
   const css = generateCSS(course);
-  const previewQuestionIds = collectQuestionIds(course);
-  const scormJs = buildScormRuntime(course.scorm, {
-    totalQuestions: previewQuestionIds.length,
-    questionIds: previewQuestionIds,
-  });
+  const scormJs = buildScormRuntime(course.scorm, assessmentRuntimeInfo(course));
   return buildPlayerHTML(course)
     .replace('<link rel="stylesheet" href="shared/style.css">', `<style>${css}</style>`)
     .replace('<script src="shared/scorm.js"></script>', `<script>${scormJs}<\/script>`)

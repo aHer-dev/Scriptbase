@@ -9,7 +9,9 @@
  * statt stillschweigend Positionen zu verwechseln.
  *
  * Format: "v1|<lastChapterId>|<answers>|<checklists>"
- *   answers     = "id1:1,id2:0" (Frage-ID:1-oder-0-fuer-richtig, Komma-getrennt)
+ *   answers     = "id1:1,id2:0,id3:2" (Frage-ID:Ergebnis, Komma-getrennt;
+ *                 1 richtig, 2 richtig nach einem Tipp, 0 falsch - Schritt 14c.
+ *                 Ein aelterer Stand kennt nur 0/1 und liest sich unveraendert.)
  *   checklists  = "id1:0.2.4;id2:1" (Block-ID:punktgetrennte Indizes, Semikolon-getrennt)
  * "|", ",", ";", ":" sind reserviert - IDs aus core/utils.js#uid() enthalten
  * nur [a-z0-9_], kollidieren also nie damit.
@@ -32,7 +34,7 @@ export const MAX_SUSPEND_DATA_LENGTH = 4096;
 export function encodeSuspendData(state) {
   const answerPairs = Object.entries(state.answers || {})
     .filter(([, v]) => v?.submitted)
-    .map(([id, v]) => `${id}:${v.correct ? 1 : 0}`);
+    .map(([id, v]) => `${id}:${v.correct ? (v.tip ? 2 : 1) : 0}`);
 
   const checklistPairs = Object.entries(state.checklists || {})
     .map(([id, idxs]) => `${id}:${idxs.join(".")}`);
@@ -79,8 +81,10 @@ export function decodeSuspendData(raw) {
       const sep = pair.lastIndexOf(":");
       if (sep === -1) continue;
       const id = pair.slice(0, sep);
-      const correct = pair.slice(sep + 1) === "1";
-      state.answers[id] = { correct, submitted: true };
+      const value = pair.slice(sep + 1);
+      state.answers[id] = value === "2"
+        ? { correct: true, submitted: true, tip: true }
+        : { correct: value === "1", submitted: true };
     }
   }
 

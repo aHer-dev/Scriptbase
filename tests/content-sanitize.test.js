@@ -180,3 +180,22 @@ test("sanitizeCourse(): saeubert Bild-Alt-Text, Tabellenzellen und alle zehn Qui
   assert.ok(!flat.includes("onerror"), "kein onerror sollte irgendwo im bereinigten Kurs uebrig bleiben");
   assert.strictEqual(cleaned.chapters[1].blocks.length, 10);
 });
+
+test("sanitizeCourse(): bereinigt Tipps (hint, optionHints, pairHints, Hotspot-Tipps)", () => {
+  const evil = '<img src=x onerror=alert(1)><strong>Tipp</strong>';
+  const course = {
+    id: "c", title: "T",
+    chapters: [{ id: "k", title: "K", order: 0, blocks: [
+      { id: "q", type: "quiz", question: "?", options: ["a", "b"], correct: 0, hint: evil, optionHints: [evil] },
+      { id: "z", type: "zuordnung", pairs: [{ left: "a", right: "b" }], hint: evil, pairHints: [evil] },
+      { id: "h", type: "hotspot", question: "?", src: "", correct: "p",
+        hotspots: [{ id: "p", x: 1, y: 1, label: "", hint: evil }] },
+    ] }],
+  };
+  const cleaned = sanitizeCourse(course);
+  const flat = JSON.stringify(cleaned);
+  assert.ok(!flat.includes("onerror"), "kein Tipp darf ein Event-Attribut behalten");
+  assert.strictEqual(cleaned.chapters[0].blocks[2].hotspots[0].hint, "<strong>Tipp</strong>",
+    "erlaubte Formatierung bleibt, Hotspot-ID und Koordinaten bleiben unberuehrt");
+  assert.strictEqual(cleaned.chapters[0].blocks[2].hotspots[0].id, "p");
+});

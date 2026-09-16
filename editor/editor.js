@@ -146,6 +146,12 @@ function render(course) {
         onDuplicate: () => duplicateBlockAction(chapter.id, block.id),
         onCopy:      () => copyBlock(block),
         onUpdate:    (patch, opts) => patchBlock(chapter.id, block.id, patch, opts),
+        // Freischaltung (Schritt 14d): Marke "Erscheint nach Kapitel N"
+        chapterLabel: id => {
+          const chapters = State.getCourse()?.chapters || [];
+          const i = chapters.findIndex(c => c.id === id);
+          return i === -1 ? null : t('blocks.unlock_chapter', { n: i + 1, title: chapters[i].title || "" });
+        },
       });
       canvas.appendChild(shell);
     });

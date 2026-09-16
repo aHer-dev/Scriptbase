@@ -6,7 +6,7 @@
  * Abhängigkeiten: core/block-types.js, core/utils.js
  */
 
-import { BLOCK_TYPES, effectiveImageAlt } from "../core/block-types.js";
+import { BLOCK_TYPES, effectiveImageAlt, QUESTION_BLOCK_TYPES, SCORING, scoringOf } from "../core/block-types.js";
 import { uid, trimTrailingEmpty } from "../core/utils.js";
 import { sanitizeRichText, sanitizeUrl } from "../content/sanitize.js";
 import { isAssetRef, assetIdFromRef, assetRef, putAsset, getAssetObjectURL } from "../storage/assets.js";
@@ -103,11 +103,14 @@ export function renderBlock(block, chapterId, callbacks = {}) {
 
   const inner = renderBlockInner(block, callbacks.onUpdate);
   inner.classList.add("block");
+  appendScoringBadges(inner, block);
   inner.dataset.blockId   = block.id;
   inner.dataset.chapterId = chapterId;
 
   shell.appendChild(handle);
   shell.appendChild(actions);
+  const lockBadge = unlockBadge(block, callbacks.chapterLabel);
+  if (lockBadge) shell.appendChild(lockBadge);
   shell.appendChild(inner);
   return shell;
 }
@@ -139,6 +142,7 @@ function renderBlockInner(block, onUpdate) {
     case BLOCK_TYPES.ZUORDNUNG:  return renderZuordnung(block, onUpdate);
     case BLOCK_TYPES.HOTSPOT:    return renderHotspot(block, onUpdate);
     case BLOCK_TYPES.CHECKLISTE: return renderCheckliste(block, onUpdate);
+    case BLOCK_TYPES.AUSWERTUNG: return renderAuswertung(block, onUpdate);
     default: {
       const el = document.createElement("div");
       el.textContent = t('blocks.unknown', { type: block.type });
@@ -474,17 +478,20 @@ function renderMuskel(block, onUpdate) {
  * @param {(html: string, opts: object) => void} onSave
  * @returns {HTMLDetailsElement}
  */
-function feedbackField(html, summaryText, placeholder, onSave) {
+function feedbackField(html, summaryText, placeholder, onSave, kind) {
   const details = document.createElement("details");
-  details.className = "quiz-fb";
+  details.className = `quiz-fb quiz-fb--${kind}`;
   if (html) details.open = true;
 
   const summary = document.createElement("summary");
   summary.textContent = summaryText;
   details.appendChild(summary);
 
+  // Die Art steht auch am Textfeld: Speicherfunktionen sammeln ihre Liste per
+  // Klasse aus dem DOM, und eine Antwortzeile traegt zwei Klappen
+  // (Rueckmeldung und Tipp), die sich dabei nicht vermischen duerfen.
   const text = document.createElement("div");
-  text.className       = "quiz-fb-text";
+  text.className       = `quiz-fb-text quiz-fb-text--${kind}`;
   text.innerHTML       = sanitizeRichText(html || "");
   text.contentEditable = "true";
   withPlaceholder(text, placeholder);
@@ -493,14 +500,47 @@ function feedbackField(html, summaryText, placeholder, onSave) {
   return details;
 }
 
+/**
+ * Liest die Texte einer Klappen-Art zeilenweise aus dem DOM statt Indizes zu
+ * merken - sonst schreibt ein spaeter verschobener Block in den falschen Eintrag.
+ */
+function collectFieldList(container, kind) {
+  return trimTrailingEmpty([...container.querySelectorAll(`.quiz-fb-text--${kind}`)].map(n => n.innerHTML));
+}
+
 /** Begründung zur ganzen Frage - für jeden Fragetyp gleich. */
 function appendExplanationField(el, block, onUpdate) {
   el.appendChild(feedbackField(
     block.explanation,
     t('blocks.quiz.explanation'),
     t('blocks.ph.explanation'),
-    (html, opts) => onUpdate?.({ explanation: html }, opts)
+    (html, opts) => onUpdate?.({ explanation: html }, opts),
+    "exp"
   ));
+}
+
+/** Allgemeiner Tipp vor dem zweiten Versuch - für jeden Fragetyp gleich. */
+function appendHintField(el, block, onUpdate) {
+  el.appendChild(feedbackField(
+    block.hint,
+    t('blocks.quiz.hint'),
+    t('blocks.ph.hint'),
+    (html, opts) => onUpdate?.({ hint: html }, opts),
+    "hint"
+  ));
+}
+
+/** Bewusst als letztes Bedienelement: die Fokus-Wiederherstellung zaehlt Felder per Index. */
+function appendShuffleToggle(el, block, onUpdate) {
+  const label = document.createElement("label");
+  label.className = "quiz-shuffle";
+  const box = document.createElement("input");
+  box.type    = "checkbox";
+  box.checked = !!block.shuffle;
+  box.addEventListener("change", () => onUpdate?.({ shuffle: box.checked }));
+  label.appendChild(box);
+  label.appendChild(document.createTextNode(t('blocks.quiz.shuffle')));
+  el.appendChild(label);
 }
 
 function renderQuizBase(block, multi, onUpdate) {
@@ -555,18 +595,22 @@ function renderQuizBase(block, multi, onUpdate) {
       (block.optionFeedback || [])[i],
       t('blocks.quiz.option_feedback'),
       t('blocks.ph.option_feedback'),
-      (_html, saveOpts) => {
-        // Wie bei den Antworttexten die ganze Liste aus dem DOM lesen statt
-        // den Index zu merken - sonst schreibt ein spaeter verschobener Block
-        // in den falschen Eintrag.
-        const list = [...opts.querySelectorAll(".quiz-fb-text")].map(n => n.innerHTML);
-        onUpdate?.({ optionFeedback: trimTrailingEmpty(list) }, saveOpts);
-      }
+      (_html, saveOpts) => onUpdate?.({ optionFeedback: collectFieldList(opts, "opt") }, saveOpts),
+      "opt"
+    ));
+    row.appendChild(feedbackField(
+      (block.optionHints || [])[i],
+      t('blocks.quiz.option_hint'),
+      t('blocks.ph.option_hint'),
+      (_html, saveOpts) => onUpdate?.({ optionHints: collectFieldList(opts, "opthint") }, saveOpts),
+      "opthint"
     ));
     opts.appendChild(row);
   });
   el.appendChild(opts);
   appendExplanationField(el, block, onUpdate);
+  appendHintField(el, block, onUpdate);
+  appendShuffleToggle(el, block, onUpdate);
   return el;
 }
 
@@ -594,6 +638,7 @@ function renderTrueFalse(block, onUpdate) {
   });
   el.appendChild(btns);
   appendExplanationField(el, block, onUpdate);
+  appendHintField(el, block, onUpdate);
   return el;
 }
 
@@ -641,6 +686,7 @@ function renderLuecke(block, onUpdate) {
   });
   el.appendChild(answers);
   appendExplanationField(el, block, onUpdate);
+  appendHintField(el, block, onUpdate);
   return el;
 }
 
@@ -684,10 +730,18 @@ function renderZuordnung(block, onUpdate) {
     row.appendChild(left);
     row.appendChild(arrow);
     row.appendChild(right);
+    row.appendChild(feedbackField(
+      (block.pairHints || [])[grid.children.length],
+      t('blocks.quiz.pair_hint'),
+      t('blocks.ph.option_hint'),
+      (_html, saveOpts) => onUpdate?.({ pairHints: collectFieldList(grid, "pairhint") }, saveOpts),
+      "pairhint"
+    ));
     grid.appendChild(row);
   });
   el.appendChild(grid);
   appendExplanationField(el, block, onUpdate);
+  appendHintField(el, block, onUpdate);
   return el;
 }
 
@@ -781,6 +835,80 @@ function renderCheckliste(block, onUpdate) {
   return el;
 }
 
+/**
+ * Freischaltung (Schritt 14d) als Marke über dem Block - außerhalb des
+ * Blockinhalts, der bei Text-Blöcken selbst editierbar ist. Bearbeitet wird
+ * sie im Eigenschaften-Panel (editor/page-settings.js).
+ * @param {object} block
+ * @param {(chapterId: string) => string|null} [chapterLabel]
+ * @returns {HTMLElement|null}
+ */
+function unlockBadge(block, chapterLabel) {
+  if (!block.unlockAfter) return null;
+  const badge = document.createElement("div");
+  badge.className = "block-unlock-badge";
+  const label = chapterLabel?.(block.unlockAfter);
+  badge.textContent = label
+    ? t('blocks.unlock_badge', { chapter: label })
+    : t('blocks.unlock_badge_missing');
+  return badge;
+}
+
+/**
+ * Lernrückmeldung (Schritt 14c). Im Editor nur Einleitungstext und ein
+ * Hinweis, was im Kurs an dieser Stelle erscheint - die Auswertung selbst
+ * entsteht erst aus den Antworten der Lernenden (exporter/quiz-runtime.js).
+ */
+function renderAuswertung(block, onUpdate) {
+  const el = document.createElement("div");
+  el.className = "atm-auswertung";
+
+  const lbl = document.createElement("strong");
+  lbl.textContent = t('blocks.auswertung.label');
+  el.appendChild(lbl);
+
+  const intro = document.createElement("div");
+  intro.className       = "auswertung-intro";
+  intro.innerHTML       = sanitizeRichText(block.content || "");
+  intro.contentEditable = "true";
+  withPlaceholder(intro, t('blocks.ph.auswertung'));
+  onBlurSave(intro, opts => onUpdate?.({ content: intro.innerHTML }, opts));
+  el.appendChild(intro);
+
+  const note = document.createElement("p");
+  note.className   = "auswertung-note";
+  note.textContent = t('blocks.auswertung.note');
+  el.appendChild(note);
+  return el;
+}
+
+/**
+ * Wertung und Lernbereich einer Frage als Marke unter dem Typnamen. Bearbeitet
+ * werden beide im Eigenschaften-Panel (editor/page-settings.js). Nur Text,
+ * keine Bedienelemente - die Fokus-Wiederherstellung zählt Felder per Index.
+ */
+function appendScoringBadges(inner, block) {
+  if (!QUESTION_BLOCK_TYPES.has(block.type)) return;
+  const scoring = scoringOf(block);
+  const area = (block.area || "").trim();
+  if (scoring === SCORING.GRADED && !area) return;
+
+  const wrap = document.createElement("span");
+  wrap.className = "quiz-badges";
+  const badge = (text, kind) => {
+    const b = document.createElement("span");
+    b.className   = `quiz-badge quiz-badge--${kind}`;
+    b.textContent = text;
+    wrap.appendChild(b);
+  };
+  if (scoring !== SCORING.GRADED) badge(t(`blocks.quiz.scoring_${scoring}`), scoring);
+  if (area) badge(area, "area");
+
+  const label = inner.querySelector(":scope > strong");
+  if (label) label.after(wrap);
+  else inner.prepend(wrap);
+}
+
 function renderHotspot(block, onUpdate) {
   const el = document.createElement("div");
   el.className = "atm-quiz";
@@ -800,6 +928,7 @@ function renderHotspot(block, onUpdate) {
     makeDragDropZone(el, setImg);
     el.appendChild(buildImageForm(setImg));
     appendExplanationField(el, block, onUpdate);
+    appendHintField(el, block, onUpdate);
     return el;
   }
 
@@ -1010,6 +1139,21 @@ function renderHotspot(block, onUpdate) {
   el.appendChild(toolbar);
 
   appendExplanationField(el, block, onUpdate);
+  appendHintField(el, block, onUpdate);
+  // Tipp je Punkt: gilt, wenn genau dieser Punkt falsch angeklickt wird.
+  hotspots.forEach((hs, i) => {
+    el.appendChild(feedbackField(
+      hs.hint,
+      t('blocks.hotspot.spot_hint', { n: i + 1 }),
+      t('blocks.ph.option_hint'),
+      (html, saveOpts) => {
+        const target = hotspots.find(h => h.id === hs.id);
+        if (target) target.hint = html;
+        onUpdate?.({ hotspots }, saveOpts);
+      },
+      "spothint"
+    ));
+  });
   return el;
 }
 

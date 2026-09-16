@@ -101,6 +101,14 @@ function validateBlockFields(block, loc, fail) {
       block.optionFeedback.length > block.options.length) {
     fail(`${loc}.optionFeedback hat mehr Eintraege als options.`);
   }
+  if (Array.isArray(block.optionHints) && Array.isArray(block.options) &&
+      block.optionHints.length > block.options.length) {
+    fail(`${loc}.optionHints hat mehr Eintraege als options.`);
+  }
+  if (Array.isArray(block.pairHints) && Array.isArray(block.pairs) &&
+      block.pairHints.length > block.pairs.length) {
+    fail(`${loc}.pairHints hat mehr Eintraege als pairs.`);
+  }
 
   switch (block.type) {
     case "heading":

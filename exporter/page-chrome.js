@@ -13,6 +13,7 @@
 
 import { escapeHTML } from "../core/utils.js";
 import { t } from "../i18n.js";
+import { SCORING, scoringOf } from "../core/block-types.js";
 
 // Blocktypen, die als beantwortbare Frage zählen
 const QUESTION_TYPES = new Set([
@@ -43,14 +44,19 @@ export function chromeEnabled(course, key) {
 /**
  * Zählt Wörter und Fragen eines Kapitels und schätzt die Lesezeit.
  * @param {object} chapter
- * @returns {{ words: number, questions: number, minutes: number }}
+ * @returns {{ words: number, questions: number, graded: number, minutes: number }}
+ *   graded: davon zur Punktzahl zählende Fragen (Schritt 14c)
  */
 export function chapterStats(chapter) {
   let words = 0;
   let questions = 0;
+  let graded = 0;
 
   for (const block of chapter.blocks || []) {
-    if (QUESTION_TYPES.has(block.type)) questions++;
+    if (QUESTION_TYPES.has(block.type)) {
+      questions++;
+      if (scoringOf(block) === SCORING.GRADED) graded++;
+    }
 
     for (const field of TEXT_FIELDS) {
       if (typeof block[field] === "string") words += countWords(block[field]);
@@ -70,13 +76,13 @@ export function chapterStats(chapter) {
 
   // 200 Wörter pro Minute lesen, 30 s pro Frage bearbeiten
   const minutes = Math.max(1, Math.round(words / 200 + questions * 0.5));
-  return { words, questions, minutes };
+  return { words, questions, graded, minutes };
 }
 
 /**
  * Summiert die Kennzahlen aller Kapitel.
  * @param {object} course
- * @returns {{ chapters: number, words: number, questions: number, minutes: number }}
+ * @returns {{ chapters: number, words: number, questions: number, graded: number, minutes: number }}
  */
 export function courseStats(course) {
   const per = (course.chapters || []).map(chapterStats);
@@ -84,6 +90,7 @@ export function courseStats(course) {
     chapters:  per.length,
     words:     per.reduce((a, s) => a + s.words, 0),
     questions: per.reduce((a, s) => a + s.questions, 0),
+    graded:    per.reduce((a, s) => a + s.graded, 0),
     minutes:   per.reduce((a, s) => a + s.minutes, 0),
   };
 }
@@ -175,6 +182,7 @@ export function renderChapterList(pages, currentId, compact = false) {
         <a class="cf-toc-item" href="#" data-chapter-id="${escapeHTML(p.chapter.id)}">
           <span class="cf-toc-num">${i + 1}</span>
           <span class="cf-toc-text">${escapeHTML(p.title)}</span>
+          <span class="cf-toc-tasks"></span>
           <span class="cf-toc-check" aria-hidden="true">○</span>
         </a>
       </li>`).join("");
@@ -220,7 +228,7 @@ export function renderPageMeta(course, total, stats) {
   return `<div id="cf-meta" hidden
     data-course="${escapeHTML(course.id || "course")}"
     data-total="${total}"
-    data-questions-total="${stats.questions}"></div>`;
+    data-questions-total="${stats.graded ?? stats.questions}"></div>`;
 }
 
 // ── Intern ───────────────────────────────────────────────────────────

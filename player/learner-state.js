@@ -17,10 +17,12 @@ export function createLearnerState() {
 /**
  * @param {object} state
  * @param {string} questionId
- * @param {{correct: boolean, submitted?: boolean}} result
+ * @param {{correct: boolean, submitted?: boolean, tip?: boolean}} result
+ *   tip: richtig erst nach einem Tipp (Schritt 14c) - nur bei richtig gespeichert
  */
-export function recordAnswer(state, questionId, { correct, submitted = true }) {
+export function recordAnswer(state, questionId, { correct, submitted = true, tip = false }) {
   state.answers[questionId] = { correct: !!correct, submitted: !!submitted };
+  if (correct && tip) state.answers[questionId].tip = true;
 }
 
 /**

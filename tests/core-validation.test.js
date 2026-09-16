@@ -22,6 +22,42 @@ function courseWith(...blocks) {
   return course;
 }
 
+test("Schritt 14c: Lernrueckmeldung ohne Fragen und Bestehensgrenze ohne bewertete Frage -> Warnungen", () => {
+  const leer = courseWith(createBlock(BLOCK_TYPES.AUSWERTUNG));
+  assert.ok(validateCourseForExport(leer)
+    .some(i => i.messageKey === "validation.eval_no_questions" && i.severity === SEVERITY.WARNING));
+
+  const practice = Object.assign(createBlock(BLOCK_TYPES.TRUE_FALSE), { statement: "Aussage", scoring: "practice" });
+  const course = courseWith(practice);
+  course.scorm = { passingScore: 80 };
+  const issues = validateCourseForExport(course);
+  assert.ok(issues.some(i => i.messageKey === "validation.passing_without_graded"));
+  assert.strictEqual(hasBlockingErrors(issues), false);
+
+  practice.scoring = "graded";
+  assert.ok(!validateCourseForExport(course).some(i => i.messageKey === "validation.passing_without_graded"));
+});
+
+test("Schritt 14d: Freischaltung - geloeschtes Kapitel, Kapitel ohne Pflichtfragen, gesperrte Frage -> Warnungen", () => {
+  const course = createCourse("Testkurs");
+  const k1 = createChapter("Kapitel 1");
+  const k2 = createChapter("Kapitel 2");
+  addBlock(k1, Object.assign(createBlock(BLOCK_TYPES.TEXT), { content: "Nur Text" }));
+  addBlock(k2, Object.assign(createBlock(BLOCK_TYPES.TEXT), { content: "Gesperrt", unlockAfter: k1.id }));
+  addBlock(k2, Object.assign(createBlock(BLOCK_TYPES.TEXT), { content: "Auch gesperrt", unlockAfter: k1.id }));
+  addBlock(k2, Object.assign(createBlock(BLOCK_TYPES.TEXT), { content: "Verwaist", unlockAfter: "chapter_geloescht" }));
+  addBlock(k2, Object.assign(createBlock(BLOCK_TYPES.TRUE_FALSE), { statement: "Aussage", unlockAfter: k1.id }));
+  addChapter(course, k1);
+  addChapter(course, k2);
+
+  const issues = validateCourseForExport(course);
+  const keys = issues.map(i => i.messageKey);
+  assert.ok(keys.includes("validation.unlock_missing_chapter"));
+  assert.strictEqual(keys.filter(k => k === "validation.unlock_no_questions").length, 1, "einmal je Kapitelpaar, nicht je Block");
+  assert.ok(keys.includes("validation.unlock_hides_question"));
+  assert.strictEqual(hasBlockingErrors(issues), false);
+});
+
 test("kein Kurs / keine Kapitel -> Fehler", () => {
   const course = createCourse("Leer");
   const issues = validateCourseForExport(course);
@@ -240,4 +276,22 @@ test("Bugfund: hotspot, dessen correct auf keinen vorhandenen Hotspot zeigt -> F
   hs.correct = "hs_geloescht"; // z.B. aus einer beschaedigten/importierten Datei
   const issues = validateCourseForExport(courseWith(hs));
   assert.ok(issues.some(i => i.messageKey === "validation.hotspot_no_correct" && i.severity === SEVERITY.ERROR));
+});
+
+test("Schritt 14e: Merksatz-Verweis auf einen geloeschten Kasten -> Warnung, aber keine Blockade", () => {
+  const merke = Object.assign(createBlock(BLOCK_TYPES.MERKE), { content: "<p>Zuerst die Gruppe finden.</p>" });
+  const frage = Object.assign(createBlock(BLOCK_TYPES.QUIZ),
+    { question: "Welche Gruppe?", options: ["Extensoren", "Flexoren"], correct: 0, recallRef: merke.id });
+  const course = courseWith(merke, frage);
+  assert.ok(!validateCourseForExport(course).some(i => i.messageKey === "validation.recall_missing"),
+    "ein Verweis auf einen vorhandenen Merkkasten ist in Ordnung");
+
+  frage.recallRef = "geloescht";
+  const issues = validateCourseForExport(course);
+  assert.ok(issues.some(i => i.messageKey === "validation.recall_missing" && i.severity === SEVERITY.WARNING));
+  assert.strictEqual(hasBlockingErrors(issues), false, "ein toter Verweis blockiert den Export nicht");
+
+  frage.recallRef = "";
+  assert.ok(!validateCourseForExport(course).some(i => i.messageKey === "validation.recall_missing"),
+    "ohne Verweis gibt es nichts zu melden");
 });

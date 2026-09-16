@@ -263,6 +263,61 @@ Zwei Dinge, die beim Umsetzen erfahrungsgemäß schiefgehen:
 
 ---
 
+**14b — Tipps mit zweitem Versuch, gemischte Antworten, Aufgaben und Zeichnungen aus Skript-Paketen** (vorgezogener Teil von Schritt 14)
+
+**Status: abgeschlossen (2026-09-15).** Siehe CONTEXT.md, Abschnitt „Abgleich Unterschenkel-Paket“. `npm test`: 233/233. Anlass: `Dateien/anatomie_unterschenkel_SCORM.zip` kam mit 0 von 28 Aufgaben und 0 von 33 Zeichnungen an, Tipps und Lösungen standen sichtbar im Text. Jetzt 35 Fragen mit Tipp, 32 von 33 Zeichnungen, vor dem Antworten 0 Tipps oder Lösungen sichtbar. Nebenbei behoben: der eigene SCORM-Export ließ sich nicht wieder öffnen (nur Kapitel 1 kam an), SVG-Bilder wurden als `.bin` exportiert.
+
+- [x] Tipps vor einem zweiten Versuch (Teil von „Hinweise … und definierte Wiederholungsregeln“): mit Tipp zwei Versuche, gewertet wird das Endergebnis; ohne Tipp unverändert ein Versuch.
+- [x] Optional gemischte Antwortreihenfolge für MC-Fragen.
+- [x] Aufgaben (Auswahl, Zuordnen, Bildklick) und per Skript erzeugte Zeichnungen aus Lernpfad-Paketen importieren.
+- [ ] Offen aus dem Abgleich: Karten per Ziehen, Bilder in Antworten und Erklärungen, Animation nach der Antwort, Druckfunktion. (Auswertung nach Lernbereichen, Pflicht- und freiwillige Aufgaben: erledigt in 14c; freischaltbare Übersicht: erledigt in 14d.)
+
+---
+
+**14c — Wertung je Frage, Lernrückmeldung und Wiederaufnahme beantworteter Fragen** (vorgezogener Teil von Schritt 14)
+
+**Status: abgeschlossen (2026-09-15).** Siehe CONTEXT.md, Abschnitt „Schritt 14c“. `npm test`: 247/247. Anlass: Die Quelle `anatomie_unterschenkel_SCORM.zip` vergibt Punkte nur für die Abschlusswerkstatt, hat eine freiwillige Aufwärmfrage und endet mit einer Lernrückmeldung nach Lernbereichen. ScriptBase wertete alle 35 Fragen gleich, und im LMS erschienen beantwortete Fragen nach dem Neuladen wieder offen (bekannte Einschränkung seit Schritt 08). Jetzt: 10 bewertete Fragen, 23 Übungen, 2 freiwillige; nach dem Neuladen 33 von 33 beantworteten Fragen gesperrt mit markierter Lösung.
+
+- [x] Wertung je Frage: zählt zur Punktzahl / Übung (Pflicht ohne Punkte) / freiwillig. Punktzahl und Bestehen rechnen nur mit bewerteten Fragen, der Abschluss verlangt alle Pflichtfragen. Ohne Angabe ist eine Frage bewertet – bestehende Kurse rechnen unverändert.
+- [x] Lernbereich je Frage und neuer Block „Lernrückmeldung“: Ergebnis (selbstständig/mit Tipp), Stand je Lernbereich, Fragen mit angesehener Lösung, offene Pflichtfragen – jeweils mit Sprung zur Frage.
+- [x] Wiederaufnahme: im LMS beantwortete Fragen sind nach dem Neuladen gesperrt, die Lösung ist markiert, die Begründung sichtbar. „Richtig nach Tipp“ wird gespeichert (`cmi.suspend_data`: `id:2`).
+- [x] Punktestand je Frage statt je Kapitel und nur für bewertete Fragen (Bugfund: der alte Zähler wuchs bei erneuter Beantwortung über die Höchstpunktzahl).
+- [x] Import aus Lernpfad-Paketen (`data-werkstatt`, `data-pflicht`, `data-bereich`, Bereichsnamen aus dem Paketskript, `#auswertung`) und Rundlauf über den eigenen Export.
+- [x] Eigenschaften-Panel mit Wertung und Lernbereich (Vorschläge aus dem Kurs), Marken im Block; Export-Hinweise für Lernrückmeldung ohne Fragen und Bestehensgrenze ohne bewertete Frage.
+
+Bewusst nicht in 14c: Punktgewichte je Frage. (Aufgabenstand je Kapitel in der Ablaufübersicht und freischaltbare Übersicht: erledigt in 14d; Wiederholung nach angesehener Lösung und Verweis auf den passenden Merke-Kasten: erledigt in 14e.)
+
+---
+
+**14d — Freischaltbare Inhalte und Aufgabenstand je Kapitel** (vorgezogener Teil von Schritt 14)
+
+**Status: abgeschlossen (2026-09-16).** Siehe CONTEXT.md, Abschnitt „Schritt 14d“. `npm test`: 252/252. Anlass: Das Schlusskapitel „Meine Übersicht“ der Quelle `anatomie_unterschenkel_SCORM.zip` gibt seine fünf Bausteine erst frei, wenn das zugehörige Kapitel bearbeitet ist — ScriptBase importierte sie als immer sichtbare Blöcke und nahm damit die Antworten vorweg; außerdem war im Menü nicht zu sehen, wie viele Aufgaben je Kapitel noch offen sind. Jetzt: 10 freischaltbare Blöcke in 5 Bausteinen an den Kapiteln 2–6, Aufgabenstand „✓ 4 / 4 Fragen“ in der Ablaufübersicht.
+
+- [x] Freischaltung je Block (`block.unlockAfter` = Kapitel-ID): Der Block erscheint, sobald alle Pflichtfragen jenes Kapitels bearbeitet sind; bis dahin steht dort ein Hinweis mit Sprung zum Kapitel. Ohne Angabe ist ein Block sichtbar — bestehende Kurse ändern sich nicht.
+- [x] Verweis am Ende des Bedingungskapitels: was dieses Kapitel freischaltet, nach dem Abschluss mit Häkchen und Knopf „Ansehen“.
+- [x] Aufgabenstand je Kapitel in der Ablaufübersicht; freiwillige Fragen und Fragen in noch gesperrtem Inhalt zählen nicht mit (sonst wartet ein Kapitel auf seine eigene Freischaltung).
+- [x] Import der Übersicht-Bausteine (`.ue-block[data-nach-kap]`, Überschrift bleibt sichtbar) samt Auflösung der Kapitelverweise nach dem Walk; Rundlauf über den eigenen Export erhält die Freischaltung.
+- [x] Eigenschaften-Panel mit Kapitelauswahl, Marke „🔒 Erscheint nach …“ im Block; Export-Hinweise für gelöschtes Bedingungskapitel, Kapitel ohne Pflichtfragen und Fragen in freischaltbarem Inhalt.
+
+Bewusst nicht in 14d: Freischaltung nach Punktzahl oder einzelnen Fragen, zeitgesteuerte Freigabe, Sperren ganzer Kapitel in der Navigation.
+
+---
+
+**14e — Wiederholen nach angesehener Lösung und Merksatz zur Frage** (vorgezogener Teil von Schritt 14)
+
+**Status: abgeschlossen (2026-09-16).** Siehe CONTEXT.md, Abschnitt „Schritt 14e“. `npm test`: 258/258. Anlass: Wer in ScriptBase die Lösung angesehen hatte, bekam nur einen Verweis zurück auf die gesperrte Frage; die Quelle `anatomie_unterschenkel_SCORM.zip` bietet dort den passenden Merksatz und einen neuen Versuch an. Beim Nachlesen der Quelle zeigte sich, dass ihr Knopf „Vergleichbare Aufgabe noch einmal bearbeiten“ in Wahrheit dieselbe Aufgabe zurücksetzt. Jetzt: Wiederholen an der Frage und in der Lernrückmeldung, mit Verweis auf den passenden Merksatz — ohne dass sich Punktzahl, Meldung an Moodle oder Kapitelstand ändern.
+
+- [x] Wiederholen nach angesehener Lösung: die Aufgabe beginnt von vorn, Markierung und Rückmeldung verschwinden, die Antworten sind wieder wählbar.
+- [x] Die Wiederholung ist eine Übung, keine zweite Prüfung: keine neue Meldung an das LMS, keine zweite Interaktion, unveränderte Punktzahl — und Kapitelstand samt Freischaltungen (14d) bleiben stehen.
+- [x] Merksatz je Frage (`recallRef` auf einen Merke- oder Eselsbrücken-Kasten): „Merksatz nachlesen“ springt hin; ohne vorhandenen Kasten erscheint kein Knopf.
+- [x] In der Lernrückmeldung wird unter „Hier lohnt ein zweiter Blick“ vermerkt, was in der Wiederholung gelöst wurde.
+- [x] Import aus Lernpfad-Paketen (`data-merke` / `data-merke-id`) samt Auflösung am fertigen Kurs; Rundlauf über den eigenen Export erhält den Verweis.
+- [x] Eigenschaften-Panel mit Merksatz-Auswahl, Export-Hinweis bei totem Verweis, drei Sprachen.
+
+Bewusst nicht in 14e: Punktgewichte je Frage, eine tatsächlich andere („vergleichbare“) Aufgabe erzeugen, Wiederholen nach richtiger Antwort, Speichern des Übungsstands im LMS.
+
+---
+
 **15 — Sprachen, Barrierefreiheit und reale Moodle-Nutzung abnehmen**
 
 Dateien: `i18n/`, `core/course.js`, Editor und Player; Testdokumentation.
@@ -297,7 +352,7 @@ Prüfkriterium: Exporte lassen sich im vorgesehenen Moodle-Modul verwenden und l
 | --- | --- | --- |
 | R1: Verlässliche Grundlage | 01–08; lokale Prüfung plus frühestmöglicher Moodle-Test | Schritte 01–08 lokal abgeschlossen (2026-09-09, 122/122 Tests); **echter Moodle-Test steht noch aus** (siehe Zwischenabnahme 1 unten) |
 | R2: Professionelle Bedienung | 09–12 | Schritte 09–12 lokal abgeschlossen (2026-09-10, 146/146 Tests); **Zwischenabnahme 2 (echte Moodle-Prüfung mit vollständigem Testkurs) steht noch aus** |
-| R3: Vielseitige Gestaltung und Lernfunktionen | 13–14 | Offen. **14a (Antwort-Feedback) abgeschlossen (2026-09-11, 215/215 Tests)** — damit ist der letzte bekannte Inhaltsverlust beim Import fremder Kurse geschlossen. 13 und der Rest von 14 stehen aus. |
+| R3: Vielseitige Gestaltung und Lernfunktionen | 13–14 | Offen. **14a–14e abgeschlossen (zuletzt 2026-09-16, 258/258 Tests)** — Antwort-Feedback (14a), Tipps mit zweitem Versuch und Import aus Skript-Paketen (14b), Wertung je Frage mit Lernrückmeldung und Wiederaufnahme (14c), freischaltbare Inhalte und Kapitelstand (14d), Wiederholen nach angesehener Lösung samt Merksatz (14e). 13 und der Rest von 14 stehen aus. |
 | R3-Abnahme | 15; echte Moodle-Prüfung erforderlich | Offen |
 | R4: Weitere Moodle-Formate | 16 | Offen |
 

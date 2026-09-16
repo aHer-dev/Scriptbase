@@ -19,7 +19,7 @@
 
 import * as State from "../core/state.js";
 import { getSelectedBlockId, subscribeSelection } from "./selection.js";
-import { ALL_BLOCK_TYPES, BLOCK_TYPES } from "../core/block-types.js";
+import { ALL_BLOCK_TYPES, BLOCK_TYPES, QUESTION_BLOCK_TYPES, SCORING, scoringOf } from "../core/block-types.js";
 import { escapeHTML } from "../core/utils.js";
 import { t } from "../i18n.js";
 
@@ -229,6 +229,13 @@ function buildBlockPropsForm(el, chapterId, block) {
         if (b) b.decorative = decorative;
       });
     });
+    appendUnlockField(el, chapterId, block);
+    return;
+  }
+
+  if (QUESTION_BLOCK_TYPES.has(block.type)) {
+    buildQuestionProps(el, chapterId, block, label);
+    appendUnlockField(el, chapterId, block);
     return;
   }
 
@@ -236,11 +243,14 @@ function buildBlockPropsForm(el, chapterId, block) {
     <h3>${escapeHTML(label)}</h3>
     <p class="page-hint">${t('panel.props.generic_hint')}</p>
   `;
+  appendUnlockField(el, chapterId, block);
 }
 
 /** Zieht nur Werte nach (z.B. Bild per Drag&Drop ersetzt) - baut die Form
  *  NICHT neu auf, sonst geht der Fokus im gerade bearbeiteten Feld verloren. */
 function syncBlockPropsForm(el, block) {
+  syncUnlockField(el, block);
+  if (QUESTION_BLOCK_TYPES.has(block.type)) { syncQuestionProps(el, block); return; }
   if (block.type !== BLOCK_TYPES.IMAGE) return;
   const altInput = el.querySelector("#prop-image-alt");
   const decorativeBox = el.querySelector("#prop-image-decorative");
@@ -248,4 +258,138 @@ function syncBlockPropsForm(el, block) {
   if (document.activeElement !== altInput) altInput.value = block.alt || "";
   decorativeBox.checked = !!block.decorative;
   altInput.disabled = decorativeBox.checked;
+}
+
+// ── Wertung und Lernbereich einer Frage (Schritt 14c) ───────────────
+
+function buildQuestionProps(el, chapterId, block, label) {
+  el.innerHTML = `
+    <h3>${escapeHTML(label)}</h3>
+    <label class="page-field">
+      <span class="page-field-label">${t('panel.props.scoring')}</span>
+      <select class="page-field-input" id="prop-scoring">
+        <option value="${SCORING.GRADED}">${t('panel.props.scoring_graded')}</option>
+        <option value="${SCORING.PRACTICE}">${t('panel.props.scoring_practice')}</option>
+        <option value="${SCORING.OPTIONAL}">${t('panel.props.scoring_optional')}</option>
+      </select>
+    </label>
+    <p class="page-hint">${t('panel.props.scoring_hint')}</p>
+    <label class="page-field">
+      <span class="page-field-label">${t('panel.props.area')}</span>
+      <input type="text" class="page-field-input" id="prop-area" list="prop-area-options"
+             placeholder="${t('panel.props.area_ph')}">
+    </label>
+    <datalist id="prop-area-options"></datalist>
+    <p class="page-hint">${t('panel.props.area_hint')}</p>
+    <label class="page-field">
+      <span class="page-field-label">${t('panel.props.recall')}</span>
+      <select class="page-field-input" id="prop-recall"></select>
+    </label>
+    <p class="page-hint">${t('panel.props.recall_hint')}</p>
+    <p class="page-hint">${t('panel.props.generic_hint')}</p>
+  `;
+  syncQuestionProps(el, block);
+
+  const select = el.querySelector("#prop-scoring");
+  const area   = el.querySelector("#prop-area");
+  const recall = el.querySelector("#prop-recall");
+  const commit = patch => State.update(c => {
+    const b = c.chapters.find(ch => ch.id === chapterId)?.blocks.find(bl => bl.id === block.id);
+    if (b) Object.assign(b, patch);
+  });
+  // Wie beim Alt-Text: tippen patcht still, Verlassen des Felds committet.
+  select.addEventListener("change", () => commit({ scoring: select.value }));
+  area.addEventListener("input", () => State.updateBlockQuiet(chapterId, block.id, { area: area.value }));
+  area.addEventListener("blur", () => commit({ area: area.value.trim() }));
+  recall.addEventListener("change", () => commit({ recallRef: recall.value }));
+}
+
+/** Merksätze des Kurses als Auswahl (Schritt 14e): Merke- und Eselsbrücken-Kästen. */
+function recallOptions(block) {
+  const short = html => String(html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  const boxes = (State.getCourse()?.chapters || [])
+    .flatMap((ch, i) => (ch.blocks || []).map(b => ({ block: b, chapterIndex: i })))
+    .filter(({ block: b }) => b.type === BLOCK_TYPES.MERKE || b.type === BLOCK_TYPES.ESELSBRUECKE);
+  const options = [["", t('panel.props.recall_none')],
+    ...boxes.map(({ block: b, chapterIndex }) =>
+      [b.id, t('panel.props.recall_option', { n: chapterIndex + 1, text: short(b.content) || t('panel.props.recall_empty') })])];
+  // Ein Verweis auf einen gelöschten Kasten bleibt sichtbar, statt still auf
+  // "kein Merksatz" zu springen - sonst wäre der Verlust unbemerkt.
+  if (block.recallRef && !boxes.some(({ block: b }) => b.id === block.recallRef)) {
+    options.push([block.recallRef, t('panel.props.recall_missing')]);
+  }
+  return options;
+}
+
+function syncQuestionProps(el, block) {
+  const select = el.querySelector("#prop-scoring");
+  const area   = el.querySelector("#prop-area");
+  const list   = el.querySelector("#prop-area-options");
+  if (!select || !area || !list) return;
+  select.value = scoringOf(block);
+  if (document.activeElement !== area) area.value = block.area || "";
+  // Vorschläge: alle im Kurs schon vergebenen Lernbereiche - gegen Tippvarianten
+  // desselben Bereichs, die die Lernrückmeldung sonst getrennt aufführt.
+  const names = [...new Set((State.getCourse()?.chapters || [])
+    .flatMap(ch => ch.blocks || [])
+    .map(b => (b.area || "").trim())
+    .filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  list.replaceChildren(...names.map(value => Object.assign(document.createElement("option"), { value })));
+
+  // Merksatz (Schritt 14e). Wie beim Freischalt-Feld nur bei geänderter Liste
+  // neu aufbauen, sonst schlösse jede Kursänderung die offene Auswahlliste.
+  const recall = el.querySelector("#prop-recall");
+  if (!recall) return;
+  const options = recallOptions(block);
+  const signature = JSON.stringify(options);
+  if (recall.dataset.signature !== signature) {
+    recall.dataset.signature = signature;
+    recall.replaceChildren(...options.map(([value, text]) =>
+      Object.assign(document.createElement("option"), { value, textContent: text })));
+  }
+  recall.value = block.recallRef || "";
+}
+
+// ── Freischaltung, für jeden Blocktyp (Schritt 14d) ─────────────────
+
+function appendUnlockField(el, chapterId, block) {
+  const wrap = document.createElement("div");
+  wrap.className = "prop-unlock";
+  wrap.innerHTML = `
+    <label class="page-field">
+      <span class="page-field-label">${t('panel.props.unlock')}</span>
+      <select class="page-field-input" id="prop-unlock"></select>
+    </label>
+    <p class="page-hint">${t('panel.props.unlock_hint')}</p>
+  `;
+  el.appendChild(wrap);
+  syncUnlockField(el, block);
+
+  const select = wrap.querySelector("#prop-unlock");
+  select.addEventListener("change", () => State.update(c => {
+    const b = c.chapters.find(ch => ch.id === chapterId)?.blocks.find(bl => bl.id === block.id);
+    if (!b) return;
+    if (select.value) b.unlockAfter = select.value;
+    else delete b.unlockAfter;
+  }));
+}
+
+function syncUnlockField(el, block) {
+  const select = el.querySelector("#prop-unlock");
+  if (!select) return;
+  const chapters = State.getCourse()?.chapters || [];
+  const options = [["", t('panel.props.unlock_always')],
+    ...chapters.map((ch, i) => [ch.id, t('panel.props.unlock_after', { n: i + 1, title: ch.title || "" })])];
+  if (block.unlockAfter && !chapters.some(ch => ch.id === block.unlockAfter)) {
+    options.push([block.unlockAfter, t('panel.props.unlock_missing')]);
+  }
+  // Nur bei geänderter Liste neu aufbauen - sonst schlösse jede Kursänderung
+  // eine gerade geöffnete Auswahlliste.
+  const signature = JSON.stringify(options);
+  if (select.dataset.signature !== signature) {
+    select.dataset.signature = signature;
+    select.replaceChildren(...options.map(([value, text]) =>
+      Object.assign(document.createElement("option"), { value, textContent: text })));
+  }
+  select.value = block.unlockAfter || "";
 }

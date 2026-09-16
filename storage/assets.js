@@ -149,7 +149,10 @@ export function mimeFromExt(ext) {
 
 /** @returns {string} Dateiendung für einen MIME-Typ, Fallback "bin" */
 export function extFromMime(mime) {
-  return EXT_BY_MIME[mime] || "bin";
+  // Bugfund: Blobs aus einer Data-URI tragen Parameter mit ("image/svg+xml;
+  // charset=utf-8" - so erzeugt der Importer jedes SVG). Ohne Abschneiden
+  // wurde daraus "bin", und das LMS lieferte die Datei nicht als Bild aus.
+  return EXT_BY_MIME[String(mime || "").split(";")[0].trim().toLowerCase()] || "bin";
 }
 
 /**

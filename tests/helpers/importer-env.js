@@ -63,7 +63,36 @@ export async function setupImporterTestEnv() {
   const State    = await import("../../core/state.js");
   const Importer = await import("../../importer/importer.js");
 
+  // Zeichnungen aus Paket-Skripten (importer/script-graphics.js) rendert der
+  // Browser in einem abgeschotteten iframe, den jsdom nicht ausfuehrt. Hier
+  // stattdessen ein eigenes JSDOM mit Skriptausfuehrung - dasselbe
+  // Render-Dokument, nur eine andere Huelle.
+  const Graphics = await import("../../importer/script-graphics.js");
+  Graphics.setGraphicsRunner(jsdomGraphicsRunner);
+
   return { State, Importer };
+}
+
+/**
+ * Ersatz fuer script-graphics.js#runInSandboxFrame() unter Node.
+ * @param {string} srcdoc
+ * @param {string} channel
+ * @param {number} [timeoutMs]
+ * @returns {Promise<object|null>}
+ */
+export function jsdomGraphicsRunner(srcdoc, channel, timeoutMs = 5000) {
+  return new Promise(resolve => {
+    const dom = new JSDOM(srcdoc, { runScripts: "dangerously" });
+    const timer = setTimeout(() => { dom.window.close(); resolve(null); }, timeoutMs);
+    // Ohne Elternfenster ist parent === window: die Nachricht landet hier.
+    dom.window.addEventListener("message", e => {
+      if (e.data?.channel !== channel) return;
+      clearTimeout(timer);
+      const graphics = e.data.graphics;
+      dom.window.close();
+      resolve(graphics);
+    });
+  });
 }
 
 /**
@@ -73,7 +102,7 @@ export async function setupImporterTestEnv() {
  */
 export async function confirmImportPreview(action = "confirm") {
   const selector = action === "confirm" ? ".confirm-ok" : ".confirm-cancel";
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 1500; i++) {
     const btn = document.querySelector(selector);
     if (btn) { btn.click(); return true; }
     await new Promise(r => setTimeout(r, 5));
@@ -85,10 +114,12 @@ export async function confirmImportPreview(action = "confirm") {
  * Baut eine minimale SCORM-1.2-ZIP (Manifest + HTML-Seiten) im Speicher -
  * fuer Tests, die importZipFile() ueber den echten Manifest-Pfad pruefen
  * wollen, ohne eine reale Testdatei in Dateien/ zu brauchen.
- * @param {Array<{title: string, body: string}>} pages
+ * @param {Array<{title: string, body: string, head?: string}>} pages
+ * @param {string} [zipFilename]
+ * @param {Object<string, string>} [extraFiles] weitere Paketdateien (Skripte, Stylesheets)
  * @returns {Promise<File>}
  */
-export async function buildTestZip(pages, zipFilename = "test.zip") {
+export async function buildTestZip(pages, zipFilename = "test.zip", extraFiles = {}) {
   const zip = new JSZipPkg();
   const items = pages.map((p, i) =>
     `<item identifier="item_${i}" identifierref="res_${i}"><title>${p.title}</title></item>`
@@ -110,9 +141,11 @@ export async function buildTestZip(pages, zipFilename = "test.zip") {
     ${resources}
   </resources>
 </manifest>`);
+  // p.html: vollstaendiges Dokument unveraendert uebernehmen (z.B. ein eigener Export)
   pages.forEach((p, i) => {
-    zip.file(`page_${i}.html`, `<!doctype html><html><body>${p.body}</body></html>`);
+    zip.file(`page_${i}.html`, p.html ?? `<!doctype html><html><head>${p.head || ""}</head><body>${p.body}</body></html>`);
   });
+  Object.entries(extraFiles).forEach(([path, content]) => zip.file(path, content));
   const buf = await zip.generateAsync({ type: "nodebuffer" });
   return new File([buf], zipFilename, { type: "application/zip" });
 }

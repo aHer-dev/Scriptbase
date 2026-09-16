@@ -169,9 +169,41 @@ function sanitizeBlockInPlace(block) {
   // und Antwortoptionen. Ein vergessener Zweig waere eine XSS-Luecke.
   if (block.explanation !== undefined) block.explanation = sanitizeRichText(block.explanation);
   if (Array.isArray(block.optionFeedback)) block.optionFeedback = block.optionFeedback.map(sanitizeRichText);
+  // Tipps vor dem zweiten Versuch: dieselbe Herkunft, derselbe Weg.
+  if (block.hint !== undefined) block.hint = sanitizeRichText(block.hint);
+  if (Array.isArray(block.optionHints)) block.optionHints = block.optionHints.map(sanitizeRichText);
+  if (Array.isArray(block.pairHints)) block.pairHints = block.pairHints.map(sanitizeRichText);
+  if (Array.isArray(block.hotspots)) {
+    block.hotspots = block.hotspots.map(hs =>
+      (hs && hs.hint !== undefined ? { ...hs, hint: sanitizeRichText(hs.hint) } : hs));
+  }
+  // Wertung und Lernbereich (Schritt 14c). Der Lernbereich ist reiner Text:
+  // der Export escaped ihn ins Attribut, die Laufzeit escaped ihn erneut.
+  // Bewusst nicht sanitizePlainText() - das speicherte "&" als "&amp;" und
+  // die Lernrueckmeldung zeigte es doppelt escaped an.
+  if (block.area !== undefined) {
+    block.area = String(block.area ?? "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
+  }
+  if (block.scoring !== undefined && !["graded", "practice", "optional"].includes(block.scoring)) {
+    block.scoring = "graded";
+  }
+  // Freischaltung (Schritt 14d): eine Kapitel-ID - landet im Export in einem
+  // Attribut und als Selektor-Vergleich in der Laufzeit, also nichts anderes.
+  if (block.unlockAfter !== undefined
+      && !(typeof block.unlockAfter === "string" && /^[\w-]{1,200}$/.test(block.unlockAfter))) {
+    delete block.unlockAfter;
+  }
+  // Merksatz zur Frage (Schritt 14e): eine Block-ID, derselbe Weg wie oben.
+  // Ein beim Import nicht aufgeloester Verweis ("@merke:k1") faellt hier
+  // bewusst weg - besser kein Verweis als einer, der ins Leere zeigt.
+  if (block.recallRef !== undefined
+      && !(typeof block.recallRef === "string" && /^[\w-]{1,200}$/.test(block.recallRef))) {
+    block.recallRef = "";
+  }
 
   switch (block.type) {
     case BLOCK_TYPES.TEXT:
+    case BLOCK_TYPES.AUSWERTUNG:
     case BLOCK_TYPES.HEADING:
     case BLOCK_TYPES.LERNZIELE:
     case BLOCK_TYPES.MERKE:

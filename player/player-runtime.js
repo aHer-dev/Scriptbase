@@ -110,6 +110,10 @@ export const PLAYER_RUNTIME_JS = `// ScriptBase Player Runtime
       }
     });
 
+    // Fuer Spruenge aus der Lernrueckmeldung zu einer Frage in einem anderen
+    // Kapitel (exporter/quiz-runtime.js, Schritt 14c).
+    window.SB_PLAYER = { showChapter: showChapter };
+
     // Wiederaufnahme: dieselbe stabile Kapitel-ID wie beim letzten Verlassen,
     // nicht die Listenposition (die kann sich durch Umsortieren verschieben).
     var bookmarked = (window.SB && window.SB.getBookmarkedChapterId) ? window.SB.getBookmarkedChapterId() : null;

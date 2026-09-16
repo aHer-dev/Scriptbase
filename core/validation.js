@@ -21,8 +21,10 @@
  * kommen daher als Schlüssel + Parameter zurück, nicht als fertiger Satz;
  * die aufrufende UI übersetzt sie mit t().
  *
- * Abhängigkeiten: keine
+ * Abhängigkeiten: core/block-types.js
  */
+
+import { BLOCK_TYPES, QUESTION_BLOCK_TYPES, SCORING, scoringOf } from "./block-types.js";
 
 export const SEVERITY = Object.freeze({ ERROR: "error", WARNING: "warning" });
 
@@ -150,6 +152,53 @@ export function validateCourseForExport(course) {
       issues.push(issue(SEVERITY.ERROR, "validation.invalid_completion_trigger", { value: String(completionTrigger) }, null, null));
     }
   }
+
+  // Schritt 14c, Wertung: eine Lernrueckmeldung ohne jede Frage bliebe im Kurs
+  // dauerhaft leer; eine Bestehensgrenze ohne bewertete Frage ist nie erreichbar.
+  const placed = course.chapters.flatMap(chapter => (chapter.blocks || []).map(block => ({ chapter, block })));
+  const questions = placed.filter(({ block }) => QUESTION_BLOCK_TYPES.has(block.type));
+  if (questions.length === 0) {
+    placed.filter(({ block }) => block.type === BLOCK_TYPES.AUSWERTUNG).forEach(({ chapter, block }) => {
+      issues.push(issue(SEVERITY.WARNING, "validation.eval_no_questions", { title: chapter.title }, chapter, block));
+    });
+  } else if (typeof course.scorm?.passingScore === "number"
+      && !questions.some(({ block }) => scoringOf(block) === SCORING.GRADED)) {
+    issues.push(issue(SEVERITY.WARNING, "validation.passing_without_graded", { value: String(course.scorm.passingScore) }, null, null));
+  }
+
+  // Schritt 14d, Freischaltung: die Bedingung muss ein vorhandenes Kapitel mit
+  // Pflichtfragen sein; eine gesperrte Frage ist bis dahin unsichtbar.
+  const unlockPairs = new Set();
+  placed.filter(({ block }) => block.unlockAfter).forEach(({ chapter, block }) => {
+    const source = course.chapters.find(ch => ch.id === block.unlockAfter);
+    if (!source) {
+      issues.push(issue(SEVERITY.WARNING, "validation.unlock_missing_chapter", { title: chapter.title }, chapter, block));
+      return;
+    }
+    const hasRequired = (source.blocks || []).some(b =>
+      QUESTION_BLOCK_TYPES.has(b.type) && scoringOf(b) !== SCORING.OPTIONAL && !b.unlockAfter);
+    const pair = `${chapter.id}>${source.id}`;
+    if (!hasRequired && !unlockPairs.has(pair)) {
+      unlockPairs.add(pair);
+      issues.push(issue(SEVERITY.WARNING, "validation.unlock_no_questions", { title: source.title }, chapter, block));
+    }
+    if (QUESTION_BLOCK_TYPES.has(block.type)) {
+      issues.push(issue(SEVERITY.WARNING, "validation.unlock_hides_question", { title: chapter.title }, chapter, block));
+    }
+  });
+
+  // Schritt 14e, Merksatz zur Frage: der Verweis muss auf einen vorhandenen
+  // Merkkasten zeigen, sonst bliebe "Merksatz nachlesen" ohne Ziel. Die
+  // Laufzeit blendet den Knopf dann zwar aus - im Editor wäre der Verweis
+  // aber unbemerkt tot, etwa nachdem der Kasten gelöscht wurde.
+  const recallTargets = new Set(placed
+    .filter(({ block }) => block.type === BLOCK_TYPES.MERKE || block.type === BLOCK_TYPES.ESELSBRUECKE)
+    .map(({ block }) => block.id));
+  placed.filter(({ block }) => block.recallRef).forEach(({ chapter, block }) => {
+    if (!recallTargets.has(block.recallRef)) {
+      issues.push(issue(SEVERITY.WARNING, "validation.recall_missing", { title: chapter.title }, chapter, block));
+    }
+  });
 
   // Fehler vor Hinweisen - die dringlichsten Befunde zuerst sichtbar.
   return issues.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === SEVERITY.ERROR ? -1 : 1));

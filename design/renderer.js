@@ -348,6 +348,48 @@ details.atm-loesung[open] summary { margin-bottom: 8px; padding-bottom: 6px; bor
 .sb-fb { margin-top: 12px; padding: 8px 14px; border-radius: 6px; font-weight: 600; }
 .sb-fb--ok  { background: rgba(34,197,94,0.2);  color: #16a34a; }
 .sb-fb--err { background: rgba(239,68,68,0.15); color: #dc2626; }
+/* Tipp nach dem ersten Fehlversuch - bewusst weder gruen noch rot, die
+   Frage ist noch offen. */
+.sb-fb--tip { background: rgba(234,179,8,0.18); color: #92400e; }
+.sb-sol { margin-left: 8px; color: #16a34a; font-weight: 600; }
+/* Ziel eines Sprungs aus der Lernrückmeldung (Schritt 14c) */
+.sb-quiz:focus { outline: 3px solid var(--cf-quiz); outline-offset: 3px; }
+/* Lernrückmeldung (Schritt 14c): Ergebnis, Lernbereiche, Nachlesen, offen */
+.sb-eval { border: 2px solid var(--cf-quiz); background: var(--cf-quiz-bg); padding: 16px 20px; margin: 24px 0; border-radius: 8px; }
+.sb-eval-intro > :first-child { margin-top: 0; }
+.sb-eval-note { margin: 8px 0; opacity: 0.85; }
+.sb-eval-result { padding: 10px 14px; border-radius: 6px; background: rgba(34,197,94,0.14); margin: 4px 0 12px; line-height: 1.55; }
+.sb-eval-h { margin: 18px 0 8px; font-size: 1em; }
+.sb-eval-area { margin: 0 0 12px; }
+.sb-eval-area-name { font-weight: 600; margin-bottom: 4px; }
+.sb-eval-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: #e6ebf0; }
+.sb-eval-bar span { display: block; height: 100%; }
+.sb-eval .s1 { background: #2c7a5b; }
+.sb-eval .s2 { background: #7fbf9e; }
+.sb-eval .s3 { background: #8aa4bf; }
+.sb-eval .s0 { background: #e6ebf0; }
+.sb-eval-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 0.9em; }
+.sb-eval-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.sb-eval-list { margin: 6px 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.sb-eval-jump { width: 100%; text-align: left; padding: 8px 12px; border: 1.5px solid var(--cf-quiz); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.sb-eval-jump:hover { background: rgba(0,0,0,0.06); }
+/* Freischaltbarer Inhalt, Verweis am Kapitelende, Kapitelstand (Schritt 14d).
+   Ohne Skript bleibt der Inhalt sichtbar - gesperrt wird erst zur Laufzeit. */
+.sb-lock-note { margin: 16px 0; padding: 10px 14px; border: 1.5px dashed rgba(0,0,0,0.25); border-radius: 6px; }
+.sb-lock--closed .sb-lock-body { display: none; }
+.sb-lock:not(.sb-lock--closed) .sb-lock-note { display: none; }
+.sb-unlock-hint { margin: 28px 0 8px; padding: 10px 14px; border-left: 4px solid var(--cf-quiz); background: var(--cf-quiz-bg); border-radius: 4px; }
+.sb-unlock-hint p { margin: 0; }
+.sb-unlock-done, .sb-unlock-hint--done .sb-unlock-wait { display: none; }
+.sb-unlock-hint--done .sb-unlock-done { display: block; }
+/* Wiederholen nach angesehener Lösung (Schritt 14e). Erscheint erst zur
+   Laufzeit unter der Frage - im Paket selbst steht nichts davon. */
+.sb-retry { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sb-retry-done { color: #2c7a5b; font-weight: 600; }
+.sb-goto { margin-left: 6px; padding: 2px 10px; border: 1.5px solid var(--cf-quiz); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 0.9em; cursor: pointer; }
+.sb-goto:hover { background: rgba(0,0,0,0.06); }
+.cf-toc-tasks { padding-left: 8px; font-size: 0.8em; opacity: 0.7; white-space: nowrap; }
+.cf-toc-tasks--done { color: #16a34a; opacity: 1; font-weight: 600; }
 /* Begruendung/Rueckmeldung (Schritt 14a) - eigener Absatz unter der
    Kopfzeile, in normaler Schriftstaerke, damit "Richtig/Falsch" die
    Kopfzeile bleibt und der erklaerende Text nicht mitschreit. */

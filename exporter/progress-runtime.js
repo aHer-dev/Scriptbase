@@ -12,16 +12,14 @@
  * Abschnitten - `window.SB_PROGRESS.showChapter(id)` wird bei jedem
  * Kapitelwechsel vom Player erneut aufgerufen (siehe
  * player/player-runtime.js), statt einmalig beim Laden EINER Seite pro
- * Kapitel zu laufen. Da die Kapitel-Abschnitte nicht mehr neu geladen
- * werden (nur ein-/ausgeblendet), bleibt einmal beantworteter Quiz-Zustand
- * sichtbar erhalten - der Punktestand eines Kapitels wird deshalb beim
- * erneuten Anzeigen NICHT mehr auf 0 zurückgesetzt (anders als früher bei
- * echtem Seiten-Neuladen), sonst würde die Anzeige hinter bereits
- * sichtbar beantworteten Fragen zurückfallen.
+ * Kapitel zu laufen.
  *
  * Der Punktestand hört auf das Event "sb:answer", das exporter/quiz-runtime.js
- * bei jeder beantworteten Frage auslöst; welchem Kapitel das zuzurechnen ist,
- * steht in document.body[data-current-chapter] (vom Player gepflegt).
+ * bei jeder beantworteten - auch wiederhergestellten - Frage auslöst.
+ * Schritt 14c: gezählt wird je Frage-ID statt je Kapitel und nur, was zur
+ * Punktzahl zählt (detail.graded). Bugfund dabei: der alte Zähler je Kapitel
+ * wuchs bei jeder Antwort weiter - wurde eine Frage nach einem Neuladen erneut
+ * beantwortet, stand am Ende mehr als die Höchstpunktzahl da.
  *
  * Bewusst ES5 ohne Template-Literale – läuft auch in älteren LMS-Browsern.
  */
@@ -52,7 +50,10 @@ export const PROGRESS_RUNTIME_JS = `// ScriptBase Progress Runtime
   if (!state.visited || Object.prototype.toString.call(state.visited) !== "[object Array]") {
     state.visited = [];
   }
-  if (!state.score) state.score = {};
+  // "k" + Frage-ID -> 1 fuer richtig beantwortete, bewertete Fragen. Der
+  // fruehere Zaehler je Kapitel (state.score) ist nicht umrechenbar und entfaellt.
+  if (!state.points || typeof state.points !== "object") state.points = {};
+  delete state.score;
 
   // ── Fortschrittsleiste ────────────────────────────────────────────
   var fill  = document.getElementById("cf-progress-fill");
@@ -86,10 +87,10 @@ export const PROGRESS_RUNTIME_JS = `// ScriptBase Progress Runtime
 
   function sum() {
     var s = 0;
-    for (var k in state.score) {
-      if (Object.prototype.hasOwnProperty.call(state.score, k)) s += state.score[k] || 0;
+    for (var k in state.points) {
+      if (Object.prototype.hasOwnProperty.call(state.points, k) && state.points[k]) s++;
     }
-    return s;
+    return Math.min(s, maxScore);
   }
 
   function paintScore() {
@@ -105,7 +106,6 @@ export const PROGRESS_RUNTIME_JS = `// ScriptBase Progress Runtime
   window.SB_PROGRESS = {
     showChapter: function (chapterId) {
       if (state.visited.indexOf(chapterId) === -1) state.visited.push(chapterId);
-      if (typeof state.score[chapterId] !== "number") state.score[chapterId] = 0;
       write(state);
       paintProgress();
       paintToc(chapterId);
@@ -114,12 +114,14 @@ export const PROGRESS_RUNTIME_JS = `// ScriptBase Progress Runtime
   };
 
   document.addEventListener("sb:answer", function (e) {
-    var chapterId = document.body.getAttribute("data-current-chapter") || "";
-    if (!e.detail || !e.detail.correct) { paintScore(); return; }
-    state.score[chapterId] = (state.score[chapterId] || 0) + 1;
+    var d = e.detail;
+    if (!d || d.graded === false) return; // Uebung/freiwillig: keine Punkte
+    var key = "k" + d.id;
+    if (d.correct) state.points[key] = 1;
+    else delete state.points[key];
     write(state);
     paintScore();
-    if (scoreBox) {
+    if (d.correct && !d.restored && scoreBox) {
       scoreBox.className = "cf-score cf-score--pulse";
       setTimeout(function () { scoreBox.className = "cf-score"; }, 600);
     }

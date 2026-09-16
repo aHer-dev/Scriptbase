@@ -218,3 +218,16 @@ test("Zusammenspiel: Beispielkurs-Bild als Data-URI durchlaeuft Konvertierung, V
   assert.match(exported.chapters[0].blocks[0].src, /^assets\//);
   assert.strictEqual(Object.keys(assetFiles).length, 1);
 });
+
+test("Bugfund: extFromMime() ignoriert MIME-Parameter - ein SVG aus einer Data-URI wurde zu .bin", async () => {
+  assert.strictEqual(extFromMime("image/svg+xml;charset=utf-8"), "svg");
+  assert.strictEqual(extFromMime("IMAGE/PNG"), "png");
+
+  // Genau so entstehen die Bilder beim Import: Data-URI -> fetch -> Blob.
+  const svg = "data:image/svg+xml;charset=utf-8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const id = await putAsset(await (await fetch(svg)).blob());
+  const { assetFiles } = await extractCourseAssetsForExport({
+    chapters: [{ blocks: [{ type: "image", src: assetRef(id) }] }],
+  });
+  assert.deepStrictEqual(Object.keys(assetFiles), [`assets/${id}.svg`]);
+});

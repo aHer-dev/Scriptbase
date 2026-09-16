@@ -41,7 +41,13 @@ export const BLOCK_TYPES = {
   ZUORDNUNG:    "zuordnung",    // Matching: links ↔ rechts
   HOTSPOT:      "hotspot",      // Bildklick: Struktur auf Bild anklicken
   CHECKLISTE:   "checkliste",   // Punkte, die der Lernende selbst abhakt
+  AUSWERTUNG:   "auswertung",   // Lernrückmeldung: wertet die Fragen des Kurses aus
 };
+
+// Wertung einer Frage (Schritt 14c). "graded" zählt zur Punktzahl und ist
+// Pflicht, "practice" ist Pflicht ohne Punkte, "optional" weder noch.
+// Fehlt das Feld (ältere Kurse), gilt "graded" - siehe player/assessment.js.
+export const SCORING = Object.freeze({ GRADED: "graded", PRACTICE: "practice", OPTIONAL: "optional" });
 
 // ── Standard-Daten pro Block-Typ ───────────────────────────────────
 const DEFAULTS = {
@@ -65,14 +71,40 @@ const DEFAULTS = {
   // "explanation" gilt fuer die ganze Frage und erscheint unabhaengig von der
   // Wahl, "optionFeedback" liegt parallel zu "options" und erscheint nur zur
   // tatsaechlich gewaehlten Antwort. Beide leer = kein Feedback, wie bisher.
-  [BLOCK_TYPES.QUIZ]:         { question: "", options: ["", "", "", ""], correct: 0, explanation: "", optionFeedback: [] },
-  [BLOCK_TYPES.QUIZ_MULTI]:   { question: "", options: ["", "", "", ""], correct: [0], explanation: "", optionFeedback: [] },
-  [BLOCK_TYPES.TRUE_FALSE]:   { statement: "", correct: true, explanation: "" },
-  [BLOCK_TYPES.LUECKE]:       { text: "___", blanks: [""], explanation: "" },
-  [BLOCK_TYPES.ZUORDNUNG]:    { pairs: [{ left: "", right: "" }, { left: "", right: "" }], explanation: "" },
-  [BLOCK_TYPES.HOTSPOT]:      { question: "", src: "", hotspots: [], correct: "", explanation: "" },
+  // hint/optionHints/pairHints (und hotspots[i].hint): Tipp nach dem ersten
+  // Fehlversuch. Ist irgendein Tipp hinterlegt, gibt es einen zweiten Versuch;
+  // ohne Tipp bleibt es bei einem Versuch. shuffle: Antworten im Kurs mischen.
+  // scoring/area (Schritt 14c): Wertung (siehe SCORING) und Lernbereich, nach
+  // dem die Lernrückmeldung zusammenfasst.
+  // recallRef (Schritt 14e): Block-ID eines Merksatzes (Merke/Eselsbrücke).
+  // Wer die Lösung angesehen hat, bekommt ihn zum Nachlesen angeboten, bevor
+  // die Aufgabe noch einmal von vorn beginnt. Leer = kein Verweis.
+  [BLOCK_TYPES.QUIZ]:         { question: "", options: ["", "", "", ""], correct: 0, explanation: "", optionFeedback: [], hint: "", optionHints: [], shuffle: false, scoring: SCORING.GRADED, area: "", recallRef: "" },
+  [BLOCK_TYPES.QUIZ_MULTI]:   { question: "", options: ["", "", "", ""], correct: [0], explanation: "", optionFeedback: [], hint: "", optionHints: [], shuffle: false, scoring: SCORING.GRADED, area: "", recallRef: "" },
+  [BLOCK_TYPES.TRUE_FALSE]:   { statement: "", correct: true, explanation: "", hint: "", scoring: SCORING.GRADED, area: "", recallRef: "" },
+  [BLOCK_TYPES.LUECKE]:       { text: "___", blanks: [""], explanation: "", hint: "", scoring: SCORING.GRADED, area: "", recallRef: "" },
+  [BLOCK_TYPES.ZUORDNUNG]:    { pairs: [{ left: "", right: "" }, { left: "", right: "" }], explanation: "", hint: "", pairHints: [], scoring: SCORING.GRADED, area: "", recallRef: "" },
+  [BLOCK_TYPES.HOTSPOT]:      { question: "", src: "", hotspots: [], correct: "", explanation: "", hint: "", scoring: SCORING.GRADED, area: "", recallRef: "" },
   [BLOCK_TYPES.CHECKLISTE]:   { title: "", items: [""] },
+  [BLOCK_TYPES.AUSWERTUNG]:   { content: "" },
 };
+
+/** Blocktypen, die als beantwortbare Frage zählen. */
+export const QUESTION_BLOCK_TYPES = new Set([
+  BLOCK_TYPES.QUIZ, BLOCK_TYPES.QUIZ_MULTI, BLOCK_TYPES.TRUE_FALSE,
+  BLOCK_TYPES.LUECKE, BLOCK_TYPES.ZUORDNUNG, BLOCK_TYPES.HOTSPOT,
+]);
+
+/**
+ * Wertung einer Frage. Unbekannte oder fehlende Werte gelten als "graded" -
+ * so rechnen ältere Kurse unverändert weiter.
+ * @param {object} block
+ * @returns {"graded"|"practice"|"optional"}
+ */
+export function scoringOf(block) {
+  return block?.scoring === SCORING.PRACTICE || block?.scoring === SCORING.OPTIONAL
+    ? block.scoring : SCORING.GRADED;
+}
 
 // ── UI-Metadaten (für die Block-Palette rechts) ────────────────────
 export const ALL_BLOCK_TYPES = [
@@ -102,6 +134,7 @@ export const ALL_BLOCK_TYPES = [
   { type: BLOCK_TYPES.ZUORDNUNG,    label: "Zuordnung",       icon: "arrow-left-right", group: "interaktion" },
   { type: BLOCK_TYPES.HOTSPOT,      label: "Bildklick",       icon: "crosshair",        group: "interaktion" },
   { type: BLOCK_TYPES.CHECKLISTE,   label: "Checkliste",      icon: "list-todo",        group: "interaktion" },
+  { type: BLOCK_TYPES.AUSWERTUNG,   label: "Lernrückmeldung", icon: "chart-column",     group: "interaktion" },
 ];
 
 // ── Factory ────────────────────────────────────────────────────────

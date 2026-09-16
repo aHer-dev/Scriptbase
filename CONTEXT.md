@@ -1843,6 +1843,339 @@ nicht installiert) — die Laufzeitanzeige ist in jsdom mit echten Klicks geprü
 Wiederholungsregeln, Fragenbibliothek, gemischte Antwortreihenfolge — die
 bleiben im regulären Schritt 14.
 
+### Abgleich Unterschenkel-Paket: Aufgaben, Zeichnungen, Tipps (2026-09-15)
+
+Anlass: Vergleich von `Dateien/anatomie_unterschenkel_SCORM.zip` (Fremdpaket
+mit eigenem Lernpfad-Skript) mit dem daraus erzeugten ScriptBase-Export
+`unterschenkel_verstehen_vom_gelenk_zur_muskelfunkt.zip`. Stand vorher: **0 von
+28 Aufgaben kamen als Frage an** (`data-questions-total="0"`) – die
+Antwortknöpfe fehlten, dafür standen 87 Tipps und Lösungen sichtbar unter den
+Aufträgen. **0 von 33 Zeichnungen** kamen an (sie entstehen erst per Skript).
+Außerdem fehlten die klickbare Gelenkkarte samt fünf Infotafeln, die
+Tibialis-Steckbriefe und die Quellenangaben aller `<figure class="atm-bild">`.
+
+**Datenmodell** (`core/block-types.js`, alle optional und leer vorbelegt):
+`hint` (alle sechs Fragetypen), `optionHints` (quiz/quiz_multi, parallel zu
+`options`), `pairHints` (zuordnung, parallel zu `pairs`), `hotspots[i].hint`
+sowie `shuffle` (quiz/quiz_multi). Bereinigung in `content/sanitize.js`,
+Längenprüfung in `core/schema.js`.
+
+**Gestufte Rückmeldung** (`exporter/quiz-runtime.js`): Ist mindestens ein Tipp
+hinterlegt (`.sb-hints`), zeigt der erste Fehlversuch nur den Tipp (gezielter
+vor allgemeinem) und lässt einen zweiten Versuch zu; der zweite Fehlversuch
+markiert die Lösung (bei Lücke/Zuordnung steht die richtige Wahl neben der
+Zeile) und zeigt die Erklärung. Gemeldet (`SB.track`, `sb:answer`) wird nur das
+Endergebnis, **richtig nach einem Tipp zählt als richtig** – wie in der Quelle
+(„keine Punktabzüge für Tipps“). Fragen ohne Tipp behalten genau einen Versuch,
+bestehende Kurse ändern ihr Verhalten also nicht. `data-shuffle` mischt die
+Antworten, bewertet wird weiter über `data-i`.
+
+**Import** (`importer/importer.js`, neu `importer/script-graphics.js`):
+- Zeichnungen aus Paket-Skripten: Platzhalter (`data-schema` u.ä.) werden
+  markiert, die Seite läuft in einem iframe mit `sandbox="allow-scripts"` ohne
+  `allow-same-origin` und unter einer CSP ohne Netzwerk; das entstandene SVG
+  wird eingesammelt, durch `scrubSvg()` bereinigt (gilt jetzt für jedes
+  importierte SVG) und als Bild übernommen. Seiten ohne solche Platzhalter
+  laufen unverändert durch. Tests ersetzen den iframe über
+  `setGraphicsRunner()` durch ein JSDOM mit Skriptausführung.
+- Lernpfad-Aufgaben (`.aufgabe[data-typ]`): `wahl` → je Teil eine MC-Frage
+  (Erklärung nur am letzten Teil, Teil 1 mit dem allgemeinen Tipp, ab Teil 2
+  der gezielte `data-wenn-teil`-Tipp – der setzt voraus, dass die übrigen Teile
+  schon beantwortet sind); `zuordnen` → Zuordnung, eine einzelne Karte → MC;
+  `hotspot` → Bildklick mit Klickpunkten aus der SVG-Geometrie, die
+  Beschriftungen der Klickflächen entfernt. Bilder in Antworten und Karten
+  stehen als Bildblöcke vor der Frage.
+- Weitere Lücken: `.infokarte` → Bild + Infokästen; `atm-bild` ohne Bild, aber
+  mit Überschrift/Liste → Inhalt statt Platzhalter; `figure.atm-bild` übernimmt
+  Titel und Quellenangabe; `atm-achtung` → Infokasten; `details.atm-mehr` →
+  Überschrift + Inhalt; eigene Überschriften in Lernbox-Kästen bleiben (betrifft
+  auch 2 Lernziel-Kästen in `beugesehnen_SCORM.zip`); `.kap-meta`/`.ue-leer` als
+  Chrome; ein per `aria-controls` eingeblendeter Abschnitt („Meine Übersicht“)
+  wandert hinter die Kapitel.
+
+**Zwei eigenständige Bugs dabei gefunden:**
+- **ScriptBase konnte seinen eigenen SCORM-Export nicht wieder öffnen** (seit
+  Schritt 07): Kapitel 2 ff. stehen dort als `<article class="sb-chapter" hidden>`
+  und galten als Bedienelement. `beugesehnenverletzungen_der_handV2.zip` kam als
+  1 Kapitel/22 Blöcke zurück – jetzt 11/380, exakt wie die Quelle;
+  `unterschenkel_verstehen…zip` 8/281, exakt wie der damalige Import.
+- **Jedes importierte SVG wurde als `assets/<id>.bin` exportiert**: `fetch()`
+  einer Data-URI liefert `image/svg+xml;charset=utf-8`, und
+  `storage/assets.js#extFromMime()` kannte den Typ mit Parameter nicht. Ein LMS
+  liefert eine `.bin`-Datei nicht als Bild aus.
+
+**Editor** (`editor/blocks.js`, `style.css`, i18n de/en/et): Tipp-Klappen in
+Bernstein je Frage, Antwort, Zuordnungszeile und Klickpunkt; Schalter „Antworten
+im Kurs mischen“ als letztes Bedienelement (Fokus-Wiederherstellung zählt per
+Index). `feedbackField()` trägt eine Art-Klasse, damit Rückmeldung und Tipp einer
+Antwortzeile getrennt gesammelt werden.
+
+**Prüfung:** `npm test` 215 → **233**. Alle 9 Realdateien importiert: beide
+HNO-, beide Hüfte/Knie-Dateien und `beugesehnen_SCORM.zip` mit identischen
+Kapitel-, Block- und Typzahlen. Unterschenkel: 24 MC + 8 Zuordnungen + 3
+Bildklicks = **35 Fragen**, alle mit Tipp; 42 `<img>` gegen 42 Paketdateien
+(32 SVG, 0 `.bin`, 0 offene Referenzen, 0 SVG mit Skript), Export-Validierung
+ohne Befund. Textabgleich über 552 Textstellen der Quelle: bisheriger Export 65
+nicht wiedergefunden und **87 Tipps/Lösungen vor dem Antworten sichtbar**, neuer
+Export 24 nicht wiedergefunden und **0 sichtbar**. Die 24 sind gewollt: 7
+Kapitel-Metazeilen, 5 „Ziel(e) dieses Kapitels“ (festes Label), 5 Platzhalter
+gesperrter Übersichtsbausteine, 4 Teil-1-Tipps (siehe oben), 2
+Knopfbeschriftungen, 1 Quellenangabe des verworfenen Erklärungsbildes. Laufzeit
+im exportierten Paket in jsdom mit echten Klicks: Tipp → zweiter Versuch →
+Lösung und Erklärung, genau ein gemeldetes Ergebnis je Frage. **Keine Browser-
+und keine Moodle-Prüfung** (Playwright hier nicht installiert).
+
+**Bewusst nicht übernommen, weiterhin offen** (Kandidaten für Schritt 13/14):
+- „Meine Übersicht“ als je Kapitelabschluss freigeschaltete Bausteine samt
+  Rückbezug am Kapitelende – jetzt ein normales letztes Kapitel.
+- Auswertung der Abschlusswerkstatt: eigene Punktzahl nur aus der Werkstatt,
+  Balken je Lernbereich (selbstständig / mit Tipp / Lösung angesehen), „Hier
+  lohnt ein zweiter Blick“ mit Wiederholung, „Noch offen“ mit Sprunglinks;
+  Status je Aufgabe und Aufgabenstand im Kapitelmenü. ScriptBase bewertet alle
+  35 Fragen gleich, auch die freiwillige Aufwärmfrage (`data-pflicht="0"`).
+- Karten per Ziehen/Antippen (ScriptBase: Auswahllisten), Bilder in
+  Antwortknöpfen, Animation nach der Antwort (7 Aufgaben), schrittweises
+  Aufdecken (Schrittfolge jetzt vollständig sichtbar), Aufdecken per Klick in
+  der Gelenkkarte, zweispaltige Anordnung, Farbpunkte in Tabellen, Druckfunktion.
+- Abbildungen in Erklärungen (Foto S. 481 in C2, Zeichnung in C3): Erklärungen
+  sind reiner Text; beide stehen als Befund im Importbericht.
+
+**Konsequenz:** `unterschenkel_verstehen_vom_gelenk_zur_muskelfunkt.zip` ist
+veraltet – Quelle neu importieren und neu exportieren. Das neue Paket enthält 35
+bewertete Fragen statt 0; Punktzahl und Abschluss einer bereits laufenden
+Moodle-Aktivität ändern sich damit, also zuerst in einer Kopie prüfen (siehe
+Schritt 07).
+
+### Schritt 14c — Wertung je Frage, Lernrückmeldung, Wiederaufnahme (abgeschlossen 2026-09-15)
+
+**Anlass.** Nächster offener Punkt aus dem Unterschenkel-Abgleich. Die Quelle
+(`lernpfad.js`) vergibt Punkte nur für die 8 Aufgaben der Abschlusswerkstatt
+(`data-werkstatt`), die Aufwärmfrage ist freiwillig (`data-pflicht="0"`), alle
+übrigen Aufgaben sind Pflicht ohne Punkte. Am Ende steht eine Lernrückmeldung
+(selbstständig / mit Tipp / Lösung angesehen, drei Lernbereiche aus
+`data-bereich`, „noch offen“). ScriptBase nach 14b: alle 35 Fragen bewertet
+und Pflicht. Zusätzlich galt seit Schritt 08: nach dem Neuladen im LMS
+erschienen beantwortete Fragen wieder offen und ließen sich erneut
+beantworten – das überschrieb die gespeicherte Bewertung.
+
+**Datenmodell.** Fragen tragen `scoring` (`graded` | `practice` | `optional`,
+Vorgabe `graded`; `core/block-types.js#scoringOf()` wertet fehlende oder
+unbekannte Werte als `graded`) und `area` (Klartext, höchstens 80 Zeichen,
+Tags entfernt – bewusst nicht `sanitizePlainText()`, das „&“ als `&amp;`
+speichert). Neuer Block `auswertung` mit `content` (Einleitung). Export:
+`data-scoring` nur abweichend von `graded`, `data-area`; Lernrückmeldung als
+`.sb-eval` mit `.sb-eval-intro` und leerem `.sb-eval-out`.
+
+**Bewertung.** `player/assessment.js#collectAssessmentIds()` liefert
+`all/graded/required`, `assessmentRuntimeInfo()` die Runtime-Konfiguration.
+`scorm-runtime.js#summarize()`: Nenner = bewertete Fragen, `complete` = alle
+Pflichtfragen (bewertet + Übung) abgegeben, `passed` nur bei `complete` und
+mindestens einer bewerteten Frage. Ohne `gradedIds`/`requiredIds` altes
+Verhalten (alle Tests aus Schritt 08 unverändert grün). `cmi.suspend_data`:
+`id:2` = richtig nach einem Tipp; ältere Stände mit 0/1 lesen sich unverändert
+(gespiegelt in `scorm/resume-codec.js`, `player/learner-state.js`).
+
+**Laufzeit.** `quiz-runtime.js`: jedes Endergebnis läuft über `settle()`
+(Ergebnis merken, `sb:answer` mit `tip`, `graded`, `restored`, Rückmeldung neu
+zeichnen). `restoreAnswered()` läuft nach `load`, also nach der Initialisierung
+von `shared/scorm.js`, liest `SB.getRestoredAnswers()`, sperrt die Frage,
+markiert die Lösung und zeigt „Bereits bearbeitet – …“ samt Begründung. Die
+gewählte Antwort ist nicht gespeichert, nur das Ergebnis. Die Lernrückmeldung
+rechnet mit den Fragen der Seite (SCORM: ganzer Kurs; Web-Export: nur das
+Kapitel) und springt über `window.SB_PLAYER.showChapter()` (neu in
+`player-runtime.js`) zur Frage. `progress-runtime.js` zählt Punkte je Frage-ID
+und nur bewertete. **Bugfund:** der alte Zähler je Kapitel erhöhte sich bei
+jeder richtigen Antwort, eine nach dem Neuladen erneut beantwortete Frage
+zählte doppelt.
+
+**Editor, Import, Validierung.** Eigenschaften-Panel: Auswahl „Wertung“ und
+Feld „Lernbereich“ mit Vorschlägen aus dem Kurs; im Block nur Marken (kein
+Bedienelement – die Fokus-Wiederherstellung zählt Felder per Index). Import:
+`taskScoring()` (Werkstatt → bewertet, `data-pflicht="0"` → freiwillig, übrige
+Aufgaben → Übung, aber nur wenn das Paket überhaupt eine Werkstatt hat),
+`taskArea()` mit Namen aus `loadScriptTexts()` + `extractAreaNames()`
+(`BEREICHE = { g: "…" }`), leeres `#auswertung` → Lernrückmeldung; eigener
+Export liest `data-scoring`, `data-area` und `.sb-eval` zurück. Hinweise beim
+Export: Lernrückmeldung ohne Fragen, Bestehensgrenze ohne bewertete Frage.
+
+**Prüfung.** `npm test`: 247/247 (+14). Realdateien gegen den Stand nach 14b:
+alle 8 übrigen Pakete identisch in Kapiteln, Blockzahl und Typen (alle Fragen
+`graded`). `anatomie_unterschenkel_SCORM.zip`: 217 → 218 Blöcke (+1
+Lernrückmeldung im Kapitel Abschlusswerkstatt); 35 Fragen = 10 bewertet (die 8
+Werkstatt-Aufgaben, mehrteilige zählen je Teil), 23 Übung, 2 freiwillig
+(Einstieg); Lernbereiche 7 / 11 / 15, 2 ohne. Textabgleich Quelle → Export
+unverändert: 24 von 552 Stellen fehlen (alle bewusst), 0 Tipps oder Lösungen
+vor der Antwort sichtbar. Laufzeit mit SCORM-1.2-Attrappe (Bestehensgrenze
+80 %, Abschluss über Fragen): Werkstatt mit 1 Frage falsch und 1 mit Tipp →
+`score.raw` 90, Anzeige „9 / 10“, noch kein Status (Übungen offen); nach allen
+33 Pflichtfragen `passed`, Aufwärmfrage unbeantwortet; `suspend_data` 955
+Zeichen, 33 Interaktionen. Neuladen mit `entry=resume`: 33/33 gesperrt
+(31 richtig, 1 mit Tipp, 1 Lösung markiert), Rückmeldung zeichengleich,
+„9 / 10“, keine JS-Fehler (außer jsdoms nicht implementiertem `scrollTo`).
+Editor-Smoke in jsdom: Marken, Panel schreibt Wertung und „Gelenke & Bänder“.
+Keine Browser- oder Moodle-Prüfung.
+
+**Unterschiede zur Quelle (bewusst).** Quelle zählt je Aufgabe (8), ScriptBase
+je Frage (10). Die Quelle friert die Werkstatt-Punktzahl ein und bietet zu jeder
+angesehenen Lösung „Vergleichbare Aufgabe noch einmal“ samt passendem
+Merke-Kasten an – ScriptBase springt zur gesperrten Frage mit Begründung. Die
+Quelle stellt auch außerhalb des LMS (localStorage) wieder her, ScriptBase nur
+im LMS. 12 Fragen haben einen Tipp und nur zwei Antworten: nach dem Tipp bleibt
+nur die richtige übrig – in der Quelle identisch (dort wird die falsche Wahl
+ebenfalls gesperrt).
+
+**Offen.** Wiederholung nach angesehener Lösung, Karten per Ziehen, Bilder in
+Antworten und Erklärungen, Animation nach der Antwort, Druckfunktion.
+(Freischaltbare „Meine Übersicht“ und Aufgabenstand je Kapitel: erledigt in 14d.)
+
+**Konsequenz für laufende Moodle-Aktivitäten.** Ein neu exportiertes
+Unterschenkel-Paket bewertet 10 statt 35 Fragen und meldet den Abschluss erst
+nach 33 Pflichtfragen. Wird die Quelle neu importiert, entstehen neue
+Frage-IDs – Antworten aus früheren Versuchen passen dann nicht mehr und werden
+als verwaist verworfen. Nur ein weiterbearbeitetes, schon importiertes Projekt
+behält seine IDs. In jedem Fall zuerst in einer Kopie der Aktivität prüfen.
+
+### Schritt 14d — Freischaltbare Inhalte und Kapitelstand (abgeschlossen 2026-09-16)
+
+**Anlass.** Nächster offener Punkt aus dem Unterschenkel-Abgleich. Die Quelle
+hat ein Schlusskapitel „Meine Übersicht“, dessen fünf Bausteine
+(`.ue-block[data-nach-kap]`) erst erscheinen, wenn das zugehörige Kapitel
+bearbeitet ist – ScriptBase importierte sie als immer sichtbare Blöcke, womit
+die Übersicht die Antworten vorwegnahm. Zweitens stand in der Ablaufübersicht
+nirgends, wie viele Aufgaben in einem Kapitel noch offen sind.
+
+**Datenmodell.** `block.unlockAfter` (Kapitel-ID) an jedem Blocktyp, optional
+und bewusst *nicht* in den DEFAULTS – neue Blöcke sind sichtbar, und ältere
+Kurse ändern sich nicht. `content/sanitize.js` lässt nur `/^[\w-]{1,200}$/`
+durch und entfernt alles andere; eine ID ist kein Text, also auch keine
+Rich-Text-Bereinigung.
+
+**Ausgabe.** `player/renderer.js#renderChapterBody(chapter, course)` bekommt den
+Kurs als zweites Argument (ohne ihn wie bisher alles sichtbar – ältere Aufrufer
+bleiben gültig). Aufeinanderfolgende Blöcke mit derselben Bedingung landen in
+*einem* `.sb-lock[data-unlock-after]` mit `.sb-lock-note` (Hinweis plus Knopf
+„Zum Kapitel“) und `.sb-lock-body`. Am Ende des Bedingungskapitels erzeugt
+`unlockHints()` ein `.sb-unlock-hint[data-unlock-source]` mit `.sb-unlock-wait`
+und `.sb-unlock-done` – sonst merkt niemand, dass sich anderswo etwas ergänzt
+hat. Beschriftung je Gruppe ist die sichtbare Überschrift davor
+(`lockLabels()`), sonst der Kapiteltitel. Zeigt die Bedingung auf ein gelöschtes
+Kapitel, bleibt der Block schlicht sichtbar.
+
+**Laufzeit.** `quiz-runtime.js`, Abschnitt „Kapitelstand und Freischaltung“:
+`chapterProgress(id)` zählt die Pflichtfragen eines Kapitels – ohne freiwillige
+und **ohne Fragen, die selbst in einem `.sb-lock` stehen**, sonst könnte ein
+Kapitel auf seine eigene Freischaltung warten. Ein Kapitel ohne Pflichtfragen
+gilt als erledigt. `paintChapters()` schreibt `.cf-toc-tasks` in der
+Ablaufübersicht („3 / 4 Fragen“, erledigt „✓ 4 / 4 Fragen“), setzt
+`sb-lock--closed` und `sb-unlock-hint--done`. `repaint()` läuft nach jedem
+`settle()` aus 14c – damit greift die Freischaltung auch bei der Wiederaufnahme
+im LMS, ohne eigenen Zustand.
+
+**Editor, Import, Validierung.** Eigenschaften-Panel: Auswahl „Freischalten“ je
+Block (Kapitelliste, dazu der Hinweis, was das für Lernende bedeutet); im Block
+nur die Marke „🔒 Erscheint nach …“ (`unlockBadge()`, Kapitelname über einen
+Callback aus `editor.js`). Import: `overviewTileToBlocks()` lässt die
+Überschrift des Bausteins sichtbar und bindet den Rest; die Kapitelnummer bleibt
+zunächst ein Verweis (`@kap:1`), weil Kapitel-IDs erst nach dem Walk existieren,
+und `resolveUnlockRefs()` schreibt sie danach um – auch `@id:<id>` aus dem
+eigenen Export, damit der Rundlauf Export → Import die Freischaltung behält.
+Nicht auflösbar heißt sichtbar, aber mit Befund. Validierung:
+`unlock_missing_chapter`, `unlock_no_questions` (einmal je Kapitelpaar),
+`unlock_hides_question`.
+
+**Prüfung.** `npm test`: 252/252 (+5). Realdateien: nur
+`anatomie_unterschenkel_SCORM.zip` trägt die Markierungen (`ue-block`,
+`data-nach-kap`), die übrigen 8 Pakete bleiben unverändert (0 freischaltbare
+Blöcke). Dort 10 freischaltbare Blöcke in 5 Bausteinen, korrekt an die Kapitel
+2–6 gebunden, dazu 5 Hinweise am Kapitelende mit den Beschriftungen „1 · Gelenk“
+bis „5 · Zusammenspiel“. Export: 35 Fragen, davon 33 Pflichtfragen; die
+Ablaufübersicht zählt 4 / 5 / 3 / 8 / 3 / 10 = 33 (deckt sich mit der Wertung
+aus 14c). Lauf mit SCORM-1.2-Attrappe: am Start alle fünf Bausteine zu
+(„🔒 Wird freigeschaltet, sobald du alle Pflichtfragen in Kapitel 2 … bearbeitet
+hast. Zum Kapitel“), nach der letzten Pflichtfrage in Kapitel 2 öffnet genau der
+erste Baustein, der Hinweis wechselt auf „✓ In „Meine Übersicht“ freigeschaltet:
+1 · Gelenk.“ und die Ablaufübersicht auf „✓ 4 / 4 Fragen“; nach dem Neuladen mit
+`entry=resume` bleibt er offen. Keine JS-Fehler (außer jsdoms nicht
+implementiertem `scrollTo`), Validierung ohne Befund. Keine Browser- oder
+Moodle-Prüfung.
+
+**Unterschiede zur Quelle (bewusst).** Die Quelle bindet die Freischaltung an
+ihre Kapitelnummer im Lernpfad, ScriptBase an die Kapitel-ID – Umsortieren im
+Editor zerreißt sie damit nicht. Den Platzhaltertext der Quelle (`.ue-leer`)
+übernimmt ScriptBase nicht, sondern erzeugt einen eigenen Hinweis samt Sprung
+zum Bedingungskapitel; den Verweis am Kapitelende („was schaltet dieses Kapitel
+frei“) hat die Quelle nicht.
+
+**Offen.** Karten per Ziehen, Bilder in Antworten und Erklärungen, Animation
+nach der Antwort, Druckfunktion. (Wiederholung nach angesehener Lösung:
+erledigt in 14e.)
+
+### Schritt 14e — Wiederholen nach angesehener Lösung, Merksatz zur Frage (abgeschlossen 2026-09-16)
+
+**Anlass.** Der letzte Punkt aus dem Unterschenkel-Abgleich, bei dem die Quelle
+Lernenden mehr bot. Dort steht in der Auswertung unter „Hier lohnt ein zweiter
+Blick“ zu jeder Aufgabe mit angesehener Lösung der passende Merkkasten und ein
+Knopf „Vergleichbare Aufgabe noch einmal bearbeiten“. **Befund beim Nachlesen:**
+der Knopf setzt in Wahrheit *dieselbe* Aufgabe zurück (`aufgabeWiederholen()`:
+`a.innerHTML = a._orig; initAufgabe(a)`) – „vergleichbar“ ist Etikett, nicht
+Funktion. ScriptBase verwies bisher nur zurück auf die gesperrte Frage.
+
+**Wertung (der Kern).** Eine Wiederholung darf die Note nicht verändern. Die
+Quelle friert den Werkstatt-Stand beim ersten vollständigen Durchgang ein
+(`werkstattPruefen()`: `if (alle && !zustand.ws)`) und meldet `SCORM.punkte()`
+nur dort; `aufgabeWiederholen()` löscht diesen Stand nicht. ScriptBase macht es
+genauso: `track()` erkennt `data-retry="1"` und leitet auf `settleRetry()` um –
+kein `SB.track()`, kein `sb:answer`, also keine zweite `cmi.interactions`-Zeile
+und kein veränderter Punktestand. `results` (das gewertete Ergebnis) bleibt
+unangetastet; deshalb bleiben auch Kapitelstand und Freischaltungen aus 14d
+stehen – sonst ginge eine bereits geöffnete Übersicht beim Wiederholen wieder zu.
+
+**Laufzeit.** `paintOffer()` hängt das Angebot unter jede Frage, deren Ergebnis
+„Lösung angesehen“ ist: Knopf „Aufgabe noch einmal bearbeiten“, daneben
+„Merksatz nachlesen“, sofern der Kasten auf der Seite liegt. `resetQuiz()` macht
+die Bewertung rückgängig, ohne das Markup neu aufzubauen (Klassen, `disabled`,
+eingefügte `.sb-sol`, `data-tried`, Rückmeldung) – anders als die Quelle, die
+`innerHTML` ersetzt und neu verdrahtet; so bleibt die Ereignis-Verdrahtung
+erhalten. Der Übungsmodus bleibt danach bestehen (`data-retry` wird nicht
+gelöscht), sonst meldete der nächste Durchgang wieder ans LMS. In der
+Lernrückmeldung steht neben der Frage „✓ In der Wiederholung gelöst.“
+
+**Merksatz.** Neues Feld `recallRef` an allen sechs Fragetypen (Block-ID eines
+Merke- oder Eselsbrücken-Kastens), im Export `data-recall` an der Frage und
+`data-id` am Kasten. Import: die Quelle nummeriert selbst (`data-merke` →
+`.atm-merke[data-merke-id]`), der eigene Export trägt dort die alte Block-ID;
+beides landet beim Walk als `block.recallCode` bzw. `@r:<kennung>` und wird in
+`resolveRecallRefs()` am fertigen Kurs aufgelöst, weil Block-IDs erst beim
+Import entstehen. Nicht auflösbar heißt: Verweis entfällt, mit Befund.
+Eigenschaften-Panel: Auswahl „Passender Merksatz“; Validierung:
+`validation.recall_missing`.
+
+**Prüfung.** `npm test`: 258/258 (+6). `anatomie_unterschenkel_SCORM.zip`:
+8 Merkkästen, 10 Fragen mit Merksatz, alle Verweise aufgelöst, keine Kennung
+bleibt im Kurs stehen, Validierung ohne Befund. Lauf im exportierten Paket mit
+SCORM-1.2-Attrappe: eine bewertete Frage mit Merksatz zweimal falsch → Angebot
+erscheint, „Punkte: 0 / 10“, `score.raw` 0, 1 Interaktion; wiederholt und richtig
+gelöst → **unverändert** 0 / 10, `score.raw` 0, 1 Interaktion, Vermerk „✓ In der
+Wiederholung gelöst.“; der Kapitelstand in der Ablaufübersicht bleibt über den
+ganzen Vorgang gleich. Nach allen 10 bewerteten Fragen: 9 / 10, `score.raw` 90,
+10 Interaktionen; Rückmeldung „9 von 10 bewerteten Fragen gelöst“ mit dem
+Abschnitt „Hier lohnt ein zweiter Blick“ samt Wiederholungsvermerk. Neuladen mit
+`entry=resume`: Frage gesperrt, Wiederhol- und Merksatz-Knopf wieder da, 9 / 10.
+Keine JS-Fehler. Die übrigen acht Pakete bekommen keinen Merksatz-Verweis und
+lassen keine Kennungen zurück. Keine Browser- oder Moodle-Prüfung.
+
+**Unterschiede zur Quelle (bewusst).** ScriptBase bietet die Wiederholung direkt
+an der Frage an, nicht nur in der Auswertung, und nennt sie beim Namen
+(„Aufgabe noch einmal bearbeiten“) statt „vergleichbare Aufgabe“. Der Merksatz
+wird verlinkt, nicht in die Auswertung kopiert. **Der Wiederholungsstand wird
+nicht im LMS gespeichert** (`cmi.suspend_data` hält nur das gewertete Ergebnis):
+nach dem Neuladen steht die Frage wieder als „bereits bearbeitet, Lösung
+markiert“ da und lässt sich erneut wiederholen. Das ist folgerichtig, weil die
+Wiederholung die Bewertung ohnehin nicht berührt.
+
+**Offen.** Karten per Ziehen, Bilder in Antworten und Erklärungen, Animation
+nach der Antwort, Druckfunktion.
+
 ### Testgrundlage / spätere Moodle-Abnahme
 
 - **Verbindliches Testziel:** jeweils aktuellste stabile Moodle-Version;

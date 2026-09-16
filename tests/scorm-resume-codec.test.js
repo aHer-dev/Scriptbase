@@ -82,3 +82,17 @@ test("Größenbudget: im Extremfall werden Antworten sichtbar gekuerzt statt den
   assert.ok(Object.keys(decoded.answers).length > 0);
   assert.ok(Object.keys(decoded.answers).length < 500);
 });
+
+test("encode/decode: richtig nach einem Tipp (Schritt 14c) bleibt erhalten, aeltere 0/1-Staende lesen sich unveraendert", () => {
+  const state = createLearnerState();
+  recordAnswer(state, "q1", { correct: true, tip: true });
+  recordAnswer(state, "q2", { correct: false, tip: true });
+  const { data } = encodeSuspendData(state);
+  assert.match(data, /q1:2/);
+  assert.match(data, /q2:0/, "ein Tipp ohne richtige Antwort ist kein eigener Zustand");
+
+  const decoded = decodeSuspendData(data);
+  assert.deepStrictEqual(decoded.answers.q1, { correct: true, submitted: true, tip: true });
+  assert.deepStrictEqual(decoded.answers.q2, { correct: false, submitted: true });
+  assert.deepStrictEqual(decodeSuspendData("v1||alt:1|").answers.alt, { correct: true, submitted: true });
+});

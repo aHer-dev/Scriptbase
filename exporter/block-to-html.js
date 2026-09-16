@@ -15,7 +15,7 @@
 
 import { escapeHTML } from "../core/utils.js";
 import { sanitizeRichText, sanitizeUrl } from "../content/sanitize.js";
-import { effectiveImageAlt } from "../core/block-types.js";
+import { effectiveImageAlt, QUESTION_BLOCK_TYPES, SCORING, scoringOf } from "../core/block-types.js";
 
 export function blockToHTML(block) {
   if (!block?.type) return "";
@@ -28,8 +28,10 @@ export function blockToHTML(block) {
     case "list":       return renderList(block);
     case "divider":      return `<hr>`;
     case "lernziele":    return renderLernziele(block);
-    case "merke":        return `<div class="atm-merke"><strong>Merke</strong>${sanitizeRichText(block.content || "")}</div>`;
-    case "eselsbruecke": return `<div class="atm-eselsbruecke"><strong>Eselsbrücke</strong>${sanitizeRichText(block.content || "")}</div>`;
+    // data-id (Schritt 14e): macht den Kasten als Sprungziel ansprechbar, wenn
+    // eine Frage per recallRef auf ihn verweist.
+    case "merke":        return `<div class="atm-merke" data-id="${attr(block.id)}"><strong>Merke</strong>${sanitizeRichText(block.content || "")}</div>`;
+    case "eselsbruecke": return `<div class="atm-eselsbruecke" data-id="${attr(block.id)}"><strong>Eselsbrücke</strong>${sanitizeRichText(block.content || "")}</div>`;
     case "klinik":       return renderKlinik(block);
     case "info":         return renderInfoBox(block);
     case "tipp":         return `<div class="atm-tipp"><strong>Tipp</strong>${sanitizeRichText(block.content || "")}</div>`;
@@ -43,6 +45,7 @@ export function blockToHTML(block) {
     case "zuordnung":  return renderZuordnung(block);
     case "hotspot":    return renderHotspot(block);
     case "checkliste": return renderCheckliste(block);
+    case "auswertung": return renderAuswertung(block);
     default:           return `<!-- unknown block: ${escapeHTML(block.type)} -->`;
   }
 }
@@ -167,6 +170,29 @@ function renderFeedbackData(block) {
   return parts.join("");
 }
 
+/**
+ * Versteckte Tipps fuer den zweiten Versuch. data-k="*" ist der allgemeine
+ * Tipp, sonst der Schluessel, zu dem der Tipp gehoert (Antwortindex,
+ * Zeilenindex der Zuordnung, Hotspot-ID). Existiert dieser Traeger, gibt
+ * quiz-runtime.js nach dem ersten Fehlversuch einen Tipp statt der Loesung.
+ * @param {object} block
+ * @param {Array<[string|number, string]>} [keyed]
+ * @returns {string} "" wenn kein Tipp hinterlegt ist
+ */
+function renderHintData(block, keyed = []) {
+  const items = [];
+  if (stripHTML(block.hint || "")) {
+    items.push(`<div class="sb-hint" data-k="*">${sanitizeRichText(block.hint)}</div>`);
+  }
+  keyed.forEach(([key, html]) => {
+    if (stripHTML(html || "")) items.push(`<div class="sb-hint" data-k="${attr(key)}">${sanitizeRichText(html)}</div>`);
+  });
+  return items.length ? `<div class="sb-hints" hidden>${items.join("")}</div>` : "";
+}
+
+const indexedHints = list => (list || []).map((html, i) => [i, html]);
+const shuffleAttr  = block => (block.shuffle ? ' data-shuffle="1"' : "");
+
 function renderQuiz(block) {
   if (!block.options?.length) return "";
   // Wie bei renderQuizMulti: ein fehlender/ungueltiger Index darf nicht
@@ -178,10 +204,10 @@ function renderQuiz(block) {
   const opts = block.options.map((o, i) =>
     `<button class="sb-opt" data-i="${i}">${sanitizeRichText(o || "")}</button>`
   ).join("");
-  return `<div class="sb-quiz" data-type="quiz" data-id="${attr(block.id)}" data-correct="${correct}">
+  return `<div class="sb-quiz" data-type="quiz" data-id="${attr(block.id)}"${assessAttrs(block)} data-correct="${correct}"${shuffleAttr(block)}>
   <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-opts">${opts}</div>
-  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}${renderHintData(block, indexedHints(block.optionHints))}
 </div>`;
 }
 
@@ -199,23 +225,23 @@ function renderQuizMulti(block) {
   const opts = block.options.map((o, i) =>
     `<label class="sb-opt"><input type="checkbox" data-i="${i}"> ${sanitizeRichText(o || "")}</label>`
   ).join("");
-  return `<div class="sb-quiz" data-type="quiz_multi" data-id="${attr(block.id)}" data-correct="${correct}">
+  return `<div class="sb-quiz" data-type="quiz_multi" data-id="${attr(block.id)}"${assessAttrs(block)} data-correct="${correct}"${shuffleAttr(block)}>
   <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-opts">${opts}</div>
   <button class="sb-submit">Prüfen</button>
-  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}${renderHintData(block, indexedHints(block.optionHints))}
 </div>`;
 }
 
 function renderTrueFalse(block) {
   const correct = block.correct === true ? "true" : "false";
-  return `<div class="sb-quiz" data-type="true_false" data-id="${attr(block.id)}" data-correct="${correct}">
+  return `<div class="sb-quiz" data-type="true_false" data-id="${attr(block.id)}"${assessAttrs(block)} data-correct="${correct}">
   <p class="sb-q">${sanitizeRichText(block.statement || "")}</p>
   <div class="sb-opts sb-tf">
     <button class="sb-opt" data-val="true">Wahr</button>
     <button class="sb-opt" data-val="false">Falsch</button>
   </div>
-  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}${renderHintData(block)}
 </div>`;
 }
 
@@ -230,10 +256,10 @@ function renderLuecke(block) {
     const i = blankIdx++;
     return `<select class="sb-blank" data-i="${i}"><option value="">– wählen –</option></select>`;
   });
-  return `<div class="sb-quiz" data-type="luecke" data-id="${attr(block.id)}" data-answers='${answersJSON}' data-options='${optsJSON}'>
+  return `<div class="sb-quiz" data-type="luecke" data-id="${attr(block.id)}"${assessAttrs(block)} data-answers='${answersJSON}' data-options='${optsJSON}'>
   <p class="sb-q">${textHtml}</p>
   <button class="sb-submit">Prüfen</button>
-  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}${renderHintData(block)}
 </div>`;
 }
 
@@ -241,18 +267,21 @@ function renderZuordnung(block) {
   if (!block.pairs?.length) return "";
   // Rechte Seite als reinen Text (kein HTML) für option-values und data-correct
   const rights  = block.pairs.map(p => stripHTML(p.right));
+  // Mehrere Zeilen duerfen dasselbe Ziel haben ("Dorsalextension" und
+  // "Plantarflexion" -> OSG). Ohne Entdoppeln stuende das Ziel mehrfach in
+  // jeder Auswahlliste und verriete, welches Ziel mehrfach vorkommt.
   const options = ["<option value=\"\">– wählen –</option>",
-    ...[...rights].sort().map(r => `<option value="${attr(r)}">${escapeHTML(r)}</option>`)
+    ...[...new Set(rights)].sort().map(r => `<option value="${attr(r)}">${escapeHTML(r)}</option>`)
   ].join("");
 
   const rows = block.pairs.map((p, i) =>
     `<tr><td>${sanitizeRichText(p.left || "")}</td><td><select data-correct="${attr(rights[i])}">${options}</select></td></tr>`
   ).join("");
 
-  return `<div class="sb-quiz" data-type="zuordnung" data-id="${attr(block.id)}">
+  return `<div class="sb-quiz" data-type="zuordnung" data-id="${attr(block.id)}"${assessAttrs(block)}>
   <table class="sb-match">${rows}</table>
   <button class="sb-submit">Prüfen</button>
-  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}${renderHintData(block, indexedHints(block.pairHints))}
 </div>`;
 }
 
@@ -264,13 +293,13 @@ function renderHotspot(block) {
   const dots     = hotspots.map((hs, i) =>
     `<button class="sb-hs-dot" data-id="${attr(hs.id)}" style="left:${hs.x}%;top:${hs.y}%" title="${attr(hs.label || "")}">${i + 1}</button>`
   ).join("");
-  return `<div class="sb-quiz" data-type="hotspot" data-id="${attr(block.id)}" data-correct="${attr(block.correct || "")}">
+  return `<div class="sb-quiz" data-type="hotspot" data-id="${attr(block.id)}"${assessAttrs(block)} data-correct="${attr(block.correct || "")}">
   <p class="sb-q">${sanitizeRichText(block.question || "")}</p>
   <div class="sb-hs-wrap" style="${wrapW}margin:0 auto">
     <img src="${attr(src)}" alt="" style="width:100%;display:block;border-radius:6px">
     ${dots}
   </div>
-  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}
+  <p class="sb-fb" hidden></p>${renderFeedbackData(block)}${renderHintData(block, hotspots.map(hs => [hs.id, hs.hint]))}
 </div>`;
 }
 
@@ -296,12 +325,42 @@ function renderCheckliste(block) {
     ? `<p class="sb-check-title">${sanitizeRichText(block.title)}</p>`
     : "";
 
-  return `<div class="sb-check" data-id="${attr(block.id)}" data-total="${items.length}">
+  return `<div class="sb-check" data-id="${attr(block.id)}"${assessAttrs(block)} data-total="${items.length}">
   ${title}
   <ul class="sb-check-list">${rows}
   </ul>
   <p class="sb-check-count" aria-live="polite"></p>
 </div>`;
+}
+
+/**
+ * Lernrückmeldung (Schritt 14c). Fest im Paket steht nur der Einleitungstext;
+ * die Auswertung selbst schreibt quiz-runtime.js zur Laufzeit in .sb-eval-out,
+ * aus den Antworten dieser Sitzung und - im LMS - der Wiederaufnahme.
+ */
+function renderAuswertung(block) {
+  const intro = stripHTML(block.content || "")
+    ? `<div class="sb-eval-intro">${sanitizeRichText(block.content)}</div>`
+    : "";
+  return `<div class="sb-eval" data-block="${attr(block.id)}">${intro}
+  <div class="sb-eval-out" aria-live="polite"></div>
+</div>`;
+}
+
+/**
+ * Wertung und Lernbereich einer Frage (Schritt 14c) sowie der Verweis auf den
+ * passenden Merksatz (Schritt 14e) als Attribute. Punktestand, Lernrückmeldung
+ * und das Wiederhol-Angebot lesen sie zur Laufzeit, importer.js beim
+ * Wiedereinlesen. "graded" ist der Normalfall und wird nicht ausgeschrieben.
+ */
+function assessAttrs(block) {
+  if (!QUESTION_BLOCK_TYPES.has(block.type)) return "";
+  const scoring = scoringOf(block);
+  const area = String(block.area || "").trim();
+  const recall = String(block.recallRef || "").trim();
+  return (scoring !== SCORING.GRADED ? ` data-scoring="${scoring}"` : "")
+    + (area ? ` data-area="${attr(area)}"` : "")
+    + (recall ? ` data-recall="${attr(recall)}"` : "");
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────
